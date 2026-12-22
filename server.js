@@ -1,5 +1,6 @@
 'use strict';
 const express = require('express');
+const resolver = require('./resolve');
 const { spawn } = require('node:child_process');
 const dns = require('node:dns').promises;
 const net = require('node:net');
@@ -29,6 +30,15 @@ function isPrivateIp(ip) {
   const v = ip.toLowerCase();
   if (v.startsWith('::ffff:')) return isPrivateIp(v.slice(7));
   return v === '::' || v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80');
+}
+
+// Cheap check used on every browser request: block localhost, .internal and private IP literals.
+function isPublicSync(raw) {
+  const u = new URL(raw);
+  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!/^https?:$/.test(u.protocol)) return false;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || h.endsWith('.local')) return false;
+  return !(net.isIP(h) && isPrivateIp(h));
 }
 
 // Only public http(s) URLs (basic SSRF guard).
@@ -128,6 +138,22 @@ function buildInfo(j) {
   return { title: j.title || 'video', thumbnail: j.thumbnail || null, duration: j.duration || null, uploader: j.uploader || null, site: j.extractor_key || null, options };
 }
 
+// Run `yt-dlp -J` and resolve { code, out, err }. job.p / job.aborted let the caller cancel it.
+function runInfo(url, job, extra = [], timeoutMs = INFO_TIMEOUT_MS) {
+  return new Promise(resolve => {
+    let out = '', err = '', done = false, timedOut = false;
+    const p = spawn(YTDLP, [...baseArgs, ...extra, '-J', '--no-playlist', '--skip-download', url], { env: procEnv });
+    job.p = p;
+    const timer = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, timeoutMs);
+    const end = r => { if (done) return; done = true; clearTimeout(timer); resolve({ ...r, timedOut }); };
+    p.stdout.on('data', d => { out += d; if (out.length > 30e6) p.kill('SIGKILL'); });
+    p.stderr.on('data', d => { err += d; });
+    p.on('error', () => end({ code: -1, out, err: 'yt-dlp is not available on the server', missing: true }));
+    p.on('close', code => end({ code, out, err }));
+  });
+}
+const parseInfo = r => { try { const d = buildInfo(JSON.parse(r.out)); return d.options.length ? d : null; } catch { return null; } };
+
 app.post('/api/info', async (req, res) => {
   let url;
   try { url = await validateUrl(req.body && req.body.url); } catch (e) { return res.status(400).json({ error: e.message }); }
@@ -135,29 +161,42 @@ app.post('/api/info', async (req, res) => {
   const hit = infoCache.get(url);
   if (hit && Date.now() - hit.at < INFO_TTL_MS) return res.json(hit.data);
 
-  let aborted = false, p = null;
-  res.on('close', () => { if (!res.writableEnded) { aborted = true; if (p) p.kill('SIGKILL'); } });
+  const job = { p: null, aborted: false };
+  res.on('close', () => { if (!res.writableEnded) { job.aborted = true; if (job.p) job.p.kill('SIGKILL'); } });
   await infoAcquire();
-  if (aborted) return infoRelease();
+  const reply = (status, body) => { infoRelease(); if (!job.aborted && !res.headersSent) res.status(status).json(body); };
+  if (job.aborted) return infoRelease();
 
-  let out = '', err = '', settled = false;
-  const finish = (status, body) => {
-    if (settled) return; settled = true; clearTimeout(timer); infoRelease();
-    if (!aborted && !res.headersSent) res.status(status).json(body);
-  };
-  p = spawn(YTDLP, [...baseArgs, '-J', '--no-playlist', '--skip-download', url], { env: procEnv });
-  const timer = setTimeout(() => { p.kill('SIGKILL'); finish(504, { error: 'The site took too long to respond. Try again.' }); }, INFO_TIMEOUT_MS);
-  p.stdout.on('data', d => { out += d; if (out.length > 30e6) p.kill('SIGKILL'); });
-  p.stderr.on('data', d => { err += d; });
-  p.on('error', () => finish(500, { error: 'yt-dlp is not available on the server' }));
-  p.on('close', code => {
-    if (code !== 0) return finish(422, { error: friendlyError(err, 'Could not read this URL') });
-    let data;
-    try { data = buildInfo(JSON.parse(out)); } catch { return finish(500, { error: 'Unexpected response from extractor' }); }
-    if (!data.options.length) return finish(422, { error: 'No downloadable video was found on that page.' });
-    infoCache.set(url, { at: Date.now(), data });
-    finish(200, data);
-  });
+  try {
+    // 1) yt-dlp straight on the page URL (fast path)
+    const r = await runInfo(url, job);
+    if (job.aborted) return infoRelease();
+    if (r.missing) return reply(500, { error: r.err });
+    let data = r.code === 0 ? parseInfo(r) : null;
+    if (data) { infoCache.set(url, { at: Date.now(), data }); return reply(200, data); }
+    if (r.timedOut) return reply(504, { error: 'The site took too long to respond. Try again.' });
+
+    // 2) headless browser: let the real player reveal its media URL, then hand that to yt-dlp
+    if (resolver.ENABLED) {
+      try {
+        const found = await resolver.resolveMedia(url, { allowUrl: u => { try { return isPublicSync(u); } catch { return false; } } });
+        for (const media of found.candidates) {
+          if (job.aborted) return infoRelease();
+          try { await validateUrl(media); } catch { continue; }
+          const m = await runInfo(media, job, ['--referer', url]);
+          const d = m.code === 0 ? parseInfo(m) : null;
+          if (d) {
+            data = { ...d, title: found.title || d.title, src: media, ref: url };
+            infoCache.set(url, { at: Date.now(), data });
+            return reply(200, data);
+          }
+        }
+      } catch (e) { console.error('browser fallback failed:', e.message); }
+    }
+    return reply(422, { error: friendlyError(r.err, 'No downloadable video was found on that page.') });
+  } catch (e) {
+    return reply(500, { error: 'Unexpected error' });
+  }
 });
 
 app.post('/api/queue/join', (req, res) => {
@@ -193,8 +232,8 @@ app.get('/api/download', async (req, res) => {
   const ext = EXT_OK.has(req.query.ext) ? req.query.ext : 'mp4';
   const height = Math.min(Math.max(parseInt(req.query.height, 10) || 0, 0), 8640);
   const merge = req.query.merge === '1';
-  let url;
-  try { url = await validateUrl(req.query.url); } catch (e) { return res.status(400).json({ error: e.message }); }
+  let url, ref = null;
+  try { url = await validateUrl(req.query.url); if (req.query.ref) ref = await validateUrl(req.query.ref); } catch (e) { return res.status(400).json({ error: e.message }); }
 
   const tid = String(req.query.ticket || '');
   const ticket = tickets.get(tid);
@@ -206,7 +245,7 @@ app.get('/api/download', async (req, res) => {
   else if (!height) format = 'b/bv*+ba';
   else format = merge ? `bv*[height<=${height}]+ba/b[height<=${height}]` : `b[height<=${height}]/bv*[height<=${height}]+ba/b`;
 
-  const args = [...baseArgs, '-f', format, '--merge-output-format', 'mkv', '-o', '-', '--quiet', url];
+  const args = [...baseArgs, '-f', format, '--merge-output-format', 'mkv', '-o', '-', '--quiet', ...(ref ? ['--referer', ref] : []), url];
   const p = spawn(YTDLP, args, { env: procEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let err = '', started = false, finished = false;
   const done = () => { if (!finished) { finished = true; release(tid); } };
@@ -232,6 +271,15 @@ app.get('/api/download', async (req, res) => {
     p.stdout.pipe(res);
   });
 });
+
+const VERSION = (() => {
+  const crypto = require('node:crypto'), fs = require('node:fs');
+  const h = crypto.createHash('sha1');
+  for (const f of ['server.js', 'resolve.js', 'public/index.html', 'package.json']) { try { h.update(fs.readFileSync(path.join(__dirname, f))); } catch {} }
+  const commit = (process.env.SOURCE_COMMIT || process.env.GIT_SHA || process.env.COMMIT_SHA || '').slice(0, 7);
+  return { version: require('./package.json').version, build: h.update('').digest('hex').slice(0, 7), commit: commit || null, started: new Date().toISOString(), browser: resolver.ENABLED };
+})();
+app.get('/api/version', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(VERSION); });
 
 app.get('/healthz', (_req, res) => res.send('ok'));
 

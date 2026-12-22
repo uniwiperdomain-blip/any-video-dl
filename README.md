@@ -20,6 +20,8 @@ docker build -t any-video-dl . && docker run --rm -p 3000:3000 any-video-dl
 4. To pick up new yt-dlp releases (sites change often), just **redeploy/rebuild** — the Dockerfile fetches the latest binary.
 
 ## Notes
+- If yt-dlp can't read a page, a headless Chromium (Playwright) opens it, waits for the player to request its video/stream, and hands that URL to yt-dlp. Disable with `BROWSER_FALLBACK=0`; `MAX_BROWSER` (default 1) caps parallel browser pages. Needs ~1 GB RAM headroom.
+- The footer shows version, content-hash build id (changes on every code change) and start time, also at `/api/version`.
 - Progressive formats download as their native container (mp4/webm). Higher qualities that need
   video+audio merging are streamed as `.mkv` (merging to a pipe can't produce a seekable mp4).
 - Generic-extractor pages are fetched with a browser-like TLS fingerprint (curl_cffi); set `IMPERSONATE=0` to disable. Sites with stricter protection (or that block datacenter IPs) can still fail.

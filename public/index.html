@@ -50,6 +50,7 @@
     <div class="meta"><b id="ti"></b><span id="su"></span></div>
     <div id="opts"></div>
   </section>
+  <footer id="ver" style="margin-top:6px"></footer>
   <footer>Only download content you have the right to save. Supports 1000+ sites via yt-dlp.</footer>
 </main>
 <script>
@@ -116,7 +117,8 @@ $('f').addEventListener('submit', async e => {
     if (d.thumbnail) $('th').src = d.thumbnail;
     $('opts').replaceChildren(...d.options.map(o => {
       const a = document.createElement('a'); a.className = 'btn';
-      const q = new URLSearchParams({url, title: d.title, type: o.type, ext: o.ext});
+      const q = new URLSearchParams({url: d.src || url, title: d.title, type: o.type, ext: o.ext});
+      if (d.ref) q.set('ref', d.ref);
       if (o.type === 'video') { q.set('height', o.height || 0); if (o.merge) q.set('merge', '1'); }
       a.href = '/api/download?' + q;
       a.onclick = e => { e.preventDefault(); startDownload(a.getAttribute('href')); };
@@ -129,6 +131,9 @@ $('f').addEventListener('submit', async e => {
   clearInterval(tick); clearTimeout(kill);
   $('go').disabled = false; $('go').textContent = 'Fetch';
 });
+fetch('/api/version', {cache:'no-store'}).then(r => r.json()).then(v => {
+  $('ver').textContent = `v${v.version} · build ${v.build}${v.commit ? ' · ' + v.commit : ''} · started ${new Date(v.started).toLocaleString()}`;
+}).catch(() => {});
 </script>
 </body>
 </html>
