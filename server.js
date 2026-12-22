@@ -9,7 +9,7 @@ const path = require('node:path');
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_JOBS = Number(process.env.MAX_CONCURRENT) || 4; // simultaneous downloads (global)
 const MAX_JOBS_PER_IP = Number(process.env.MAX_PER_IP) || 2;
-const INFO_TIMEOUT_MS = 45_000;
+const INFO_TIMEOUT_MS = 40_000;
 const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
 const EXT_OK = new Set(['mp4', 'webm', 'mkv', 'm4a', 'mp3', 'opus', 'ogg', 'aac', 'mov', 'flv', 'ts', 'wav']);
 
@@ -45,7 +45,7 @@ async function validateUrl(raw) {
 
 // IMPERSONATE=0 disables the browser-like TLS fingerprint used for the generic extractor.
 const impersonate = process.env.IMPERSONATE === '0' ? [] : ['--extractor-args', 'generic:impersonate', '--js-runtimes', 'node'];
-const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config', ...impersonate];
+const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config', '--socket-timeout', '15', '--extractor-retries', '1', ...impersonate];
 const procEnv = { ...process.env, HOME: '/tmp', XDG_CACHE_HOME: '/tmp' };
 
 // Turn raw yt-dlp errors into something readable.
@@ -87,42 +87,76 @@ setInterval(() => {
 }, 5000).unref();
 
 // ---------- API ----------
+const infoCache = new Map(); // url -> { at, data }   (metadata only, never video data)
+const INFO_TTL_MS = 5 * 60_000, MAX_INFO = Number(process.env.MAX_INFO) || 4;
+let infoActive = 0;
+const infoWaiters = [];
+const infoAcquire = () => infoActive < MAX_INFO ? (infoActive++, Promise.resolve()) : new Promise(r => infoWaiters.push(r));
+const infoRelease = () => { const n = infoWaiters.shift(); if (n) n(); else infoActive--; };
+setInterval(() => { const now = Date.now(); for (const [k, v] of infoCache) if (now - v.at > INFO_TTL_MS) infoCache.delete(k); }, 60_000).unref();
+
+const okExt = (e, d) => (EXT_OK.has(e) ? e : d);
+
+function buildInfo(j) {
+  if (j._type === 'playlist' && j.entries && j.entries.length) j = { ...j.entries[0], title: j.entries[0].title || j.title };
+  const fmts = (j.formats && j.formats.length ? j.formats : (j.url ? [j] : [])).filter(f => f && (f.url || f.manifest_url || f.fragments));
+  const isNone = c => c === 'none';
+  const hasV = f => !isNone(f.vcodec) && (f.vcodec || f.height || f.width || f.video_ext !== 'none');
+  const audioOnlyF = f => isNone(f.vcodec) && !isNone(f.acodec);
+  const videoOnlyF = f => !isNone(f.vcodec) && isNone(f.acodec) && f.vcodec;
+  const audioOnly = fmts.filter(audioOnlyF);
+  const videoOnly = fmts.filter(videoOnlyF);
+  // anything else with video (incl. unknown codecs, direct files, HLS) counts as a complete download
+  const progressive = fmts.filter(f => !audioOnlyF(f) && !videoOnlyF(f) && hasV(f));
+
+  const options = [];
+  const heights = [...new Set([...progressive, ...videoOnly].map(f => f.height).filter(Boolean))].sort((a, b) => b - a);
+  for (const h of heights) {
+    const prog = progressive.filter(f => f.height === h).sort((a, b) => (b.tbr || 0) - (a.tbr || 0))[0];
+    if (prog) options.push({ type: 'video', height: h, merge: false, ext: okExt(prog.ext, 'mp4') });
+    else if (audioOnly.length) options.push({ type: 'video', height: h, merge: true, ext: 'mkv' });
+  }
+  // No usable heights (direct links, unknown metadata): offer the extractor's best pick.
+  if (!options.length && fmts.length) {
+    const best = progressive[progressive.length - 1] || fmts[fmts.length - 1];
+    options.push({ type: 'video', height: 0, merge: false, ext: okExt(best.ext || j.ext, 'mp4') });
+  }
+  if (audioOnly.length) {
+    const best = [...audioOnly].sort((a, b) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0))[0];
+    options.push({ type: 'audio', ext: okExt(best.ext, 'm4a') });
+  }
+  return { title: j.title || 'video', thumbnail: j.thumbnail || null, duration: j.duration || null, uploader: j.uploader || null, site: j.extractor_key || null, options };
+}
+
 app.post('/api/info', async (req, res) => {
   let url;
   try { url = await validateUrl(req.body && req.body.url); } catch (e) { return res.status(400).json({ error: e.message }); }
 
-  const p = spawn(YTDLP, [...baseArgs, '-J', url], { env: procEnv });
-  let out = '', err = '';
-  const timer = setTimeout(() => p.kill('SIGKILL'), INFO_TIMEOUT_MS);
+  const hit = infoCache.get(url);
+  if (hit && Date.now() - hit.at < INFO_TTL_MS) return res.json(hit.data);
+
+  let aborted = false, p = null;
+  res.on('close', () => { if (!res.writableEnded) { aborted = true; if (p) p.kill('SIGKILL'); } });
+  await infoAcquire();
+  if (aborted) return infoRelease();
+
+  let out = '', err = '', settled = false;
+  const finish = (status, body) => {
+    if (settled) return; settled = true; clearTimeout(timer); infoRelease();
+    if (!aborted && !res.headersSent) res.status(status).json(body);
+  };
+  p = spawn(YTDLP, [...baseArgs, '-J', '--no-playlist', '--skip-download', url], { env: procEnv });
+  const timer = setTimeout(() => { p.kill('SIGKILL'); finish(504, { error: 'The site took too long to respond. Try again.' }); }, INFO_TIMEOUT_MS);
   p.stdout.on('data', d => { out += d; if (out.length > 30e6) p.kill('SIGKILL'); });
   p.stderr.on('data', d => { err += d; });
-  p.on('error', () => { clearTimeout(timer); res.status(500).json({ error: 'yt-dlp is not available on the server' }); });
+  p.on('error', () => finish(500, { error: 'yt-dlp is not available on the server' }));
   p.on('close', code => {
-    clearTimeout(timer);
-    if (res.headersSent) return;
-    if (code !== 0) return res.status(422).json({ error: friendlyError(err, 'Could not read this URL') });
-    let j;
-    try { j = JSON.parse(out); } catch { return res.status(500).json({ error: 'Unexpected response from extractor' }); }
-    const fmts = j.formats || (j.url ? [{ ...j }] : []);
-    const hasV = f => f.vcodec && f.vcodec !== 'none';
-    const hasA = f => f.acodec && f.acodec !== 'none';
-    const progressive = fmts.filter(f => hasV(f) && (hasA(f) || f.acodec === undefined));
-    const videoOnly = fmts.filter(f => hasV(f) && !hasA(f) && f.acodec === 'none');
-    const audioOnly = fmts.filter(f => hasA(f) && !hasV(f));
-
-    const heights = [...new Set([...progressive, ...videoOnly].map(f => f.height).filter(Boolean))].sort((a, b) => b - a);
-    const options = [];
-    for (const h of heights) {
-      const prog = progressive.filter(f => f.height === h).sort((a, b) => (b.tbr || 0) - (a.tbr || 0))[0];
-      if (prog) options.push({ type: 'video', height: h, merge: false, ext: EXT_OK.has(prog.ext) ? prog.ext : 'mp4' });
-      else if (audioOnly.length) options.push({ type: 'video', height: h, merge: true, ext: 'mkv' });
-    }
-    if (!options.length && fmts.length) options.push({ type: 'video', height: 0, merge: false, ext: EXT_OK.has(j.ext) ? j.ext : 'mp4' });
-    if (audioOnly.length) {
-      const best = audioOnly.sort((a, b) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0))[0];
-      options.push({ type: 'audio', ext: EXT_OK.has(best.ext) ? best.ext : 'm4a' });
-    }
-    res.json({ title: j.title || 'video', thumbnail: j.thumbnail || null, duration: j.duration || null, uploader: j.uploader || null, site: j.extractor_key || null, options });
+    if (code !== 0) return finish(422, { error: friendlyError(err, 'Could not read this URL') });
+    let data;
+    try { data = buildInfo(JSON.parse(out)); } catch { return finish(500, { error: 'Unexpected response from extractor' }); }
+    if (!data.options.length) return finish(422, { error: 'No downloadable video was found on that page.' });
+    infoCache.set(url, { at: Date.now(), data });
+    finish(200, data);
   });
 });
 

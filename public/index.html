@@ -104,9 +104,11 @@ $('f').addEventListener('submit', async e => {
   const url = $('u').value.trim();
   $('err').textContent = ''; $('res').style.display = 'none';
   $('go').disabled = true; $('go').textContent = 'Fetching…';
+  const t0 = Date.now(), tick = setInterval(() => { $('go').textContent = `Fetching… ${Math.round((Date.now()-t0)/1000)}s`; }, 1000);
+  const ac = new AbortController(), kill = setTimeout(() => ac.abort(), 60000);
   try {
-    const r = await fetch('/api/info', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
-    const d = await r.json();
+    const r = await fetch('/api/info', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url}), signal: ac.signal});
+    const d = await r.json().catch(() => ({error: 'Unexpected server response'}));
     if (!r.ok) throw new Error(d.error || 'Failed');
     $('ti').textContent = d.title;
     $('su').textContent = [d.uploader, d.site, fmtDur(d.duration)].filter(Boolean).join(' · ');
@@ -122,7 +124,9 @@ $('f').addEventListener('submit', async e => {
       return a;
     }));
     $('res').style.display = 'block';
-  } catch (x) { $('err').textContent = x.message; }
+    if (!d.options || !d.options.length) throw new Error('No downloadable video was found on that page.');
+  } catch (x) { $('err').textContent = x.name === 'AbortError' ? 'Timed out — the site is too slow. Please try again.' : x.message; $('res').style.display = 'none'; }
+  clearInterval(tick); clearTimeout(kill);
   $('go').disabled = false; $('go').textContent = 'Fetch';
 });
 </script>
