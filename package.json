@@ -1,6 +1,6 @@
 {
   "name": "any-video-dl",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Lightweight stateless video downloader: streams yt-dlp output straight to the browser, nothing stored on the server.",
   "main": "server.js",
   "scripts": { "start": "node server.js" },

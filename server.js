@@ -57,13 +57,14 @@ async function validateUrl(raw) {
 
 // IMPERSONATE=0 disables the browser-like TLS fingerprint used for the generic extractor.
 const impersonate = process.env.IMPERSONATE === '0' ? [] : ['--extractor-args', 'generic:impersonate', '--js-runtimes', 'node'];
-const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config', '--socket-timeout', '15', '--extractor-retries', '1', ...impersonate];
+const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config', '--socket-timeout', '15', ...(process.env.FORCE_IPV4 === '0' ? [] : ['--force-ipv4']), '--extractor-retries', '1', ...impersonate];
 const procEnv = { ...process.env, HOME: '/tmp', XDG_CACHE_HOME: '/tmp' };
 
 // Turn raw yt-dlp errors into something readable.
 function friendlyError(raw, fallback) {
   const line = (String(raw).split('\n').filter(Boolean).pop() || fallback).replace(/^ERROR:\s*/, '');
   if (/anti-bot|cloudflare|HTTP Error 403/i.test(line)) return 'This site blocks automated downloads (bot protection), so it can\'t be fetched from the server.';
+  if (/downloaded file is empty/i.test(line)) return 'The site returned an empty file — it is probably blocking this server. Try the browser extension instead.';
   if (/Unsupported URL|no video formats|Unable to extract/i.test(line)) return 'No downloadable video was found on that page.';
   return line;
 }
@@ -247,37 +248,54 @@ app.get('/api/download', async (req, res) => {
   else if (!height) format = 'b/bv*+ba';
   else format = merge ? `bv*[height<=${height}]+ba/b[height<=${height}]` : `b[height<=${height}]/bv*[height<=${height}]+ba/b`;
 
-  const args = [...baseArgs, '-f', format, '--merge-output-format', 'mkv', '-o', '-', '--quiet', ...(ref ? ['--referer', ref] : []), url];
-  const p = spawn(YTDLP, args, { env: procEnv, stdio: ['ignore', 'pipe', 'pipe'] });
-  let err = '', started = false, finished = false;
-  const done = () => { if (!finished) { finished = true; release(tid); } };
-  p.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-10000); });
-  p.on('error', () => { done(); if (!res.headersSent) res.status(500).json({ error: 'yt-dlp is not available on the server' }); });
-  p.on('close', code => {
-    done();
-    if (!started && !res.headersSent) {
-      const msg = friendlyError(err, `Download failed (${code})`);
-      console.error(`[download] failed code=${code} url=${url} :: ${String(err).trim().split('\n').slice(-3).join(' | ')}`);
-      // NB: not 502/504 - Cloudflare replaces those with its own "Bad gateway" page and hides the message.
-      if (req.accepts(['json', 'html']) === 'html') res.redirect(303, '/?error=' + encodeURIComponent(msg));
-      else res.status(422).json({ error: msg });
-    }
-    else if (!res.writableEnded) res.end();
-  });
-  // Stop work as soon as the browser goes away (cancelled download).
-  res.on('close', () => { if (p.exitCode === null) p.kill('SIGKILL'); });
+  // Attempts, tried in order until one produces bytes: plain -> browser-like TLS fingerprint -> HLS-only formats.
+  const hlsFormat = height
+    ? `bv*[height<=${height}][protocol*=m3u8]+ba[protocol*=m3u8]/b[height<=${height}][protocol*=m3u8]/${format}`
+    : `bv*[protocol*=m3u8]+ba[protocol*=m3u8]/b[protocol*=m3u8]/${format}`;
+  const attempts = [[], ...(process.env.IMPERSONATE === '0' ? [] : [['--impersonate', 'chrome']]), ['-f', hlsFormat]];
+  const RETRYABLE = /empty|403|forbidden|unable to download|HTTP Error|Connection|timed out|reset/i;
 
-  // Send headers only after the first byte so failures return a clean JSON error.
-  p.stdout.once('data', first => {
-    started = true;
-    const name = `${safeName(title)}.${ext}`;
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.write(first);
-    p.stdout.pipe(res);
-  });
+  let cur = null, started = false, finished = false;
+  const done = () => { if (!finished) { finished = true; release(tid); } };
+  // Stop work as soon as the browser goes away (cancelled download).
+  res.on('close', () => { if (cur && cur.exitCode === null) cur.kill('SIGKILL'); done(); });
+
+  const run = i => {
+    const args = [...baseArgs, '-f', format, '--merge-output-format', 'mkv', '-o', '-', '--quiet', ...(ref ? ['--referer', ref] : []), ...attempts[i], url];
+    const p = spawn(YTDLP, args, { env: procEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    cur = p;
+    let err = '';
+    p.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-10000); });
+    p.on('error', () => { done(); if (!res.headersSent) res.status(500).json({ error: 'yt-dlp is not available on the server' }); });
+    p.on('close', code => {
+      if (p !== cur || finished) return;
+      if (!started && !res.headersSent && i + 1 < attempts.length && RETRYABLE.test(err)) {
+        console.error(`[download] attempt ${i + 1} failed (${String(err).trim().split('\n').slice(-1)[0]}), retrying`);
+        return run(i + 1);
+      }
+      done();
+      if (!started && !res.headersSent) {
+        const msg = friendlyError(err, `Download failed (${code})`);
+        console.error(`[download] failed code=${code} url=${url} :: ${String(err).trim().split('\n').slice(-3).join(' | ')}`);
+        // NB: not 502/504 - Cloudflare replaces those with its own "Bad gateway" page and hides the message.
+        if (req.accepts(['json', 'html']) === 'html') res.redirect(303, '/?error=' + encodeURIComponent(msg));
+        else res.status(422).json({ error: msg });
+      } else if (!res.writableEnded) res.end();
+    });
+    // Send headers only after the first byte so failures return a clean error instead of a broken file.
+    p.stdout.once('data', first => {
+      if (p !== cur) return;
+      started = true;
+      const name = `${safeName(title)}.${ext}`;
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.write(first);
+      p.stdout.pipe(res);
+    });
+  };
+  run(0);
 });
 
 const VERSION = (() => {
