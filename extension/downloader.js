@@ -169,6 +169,13 @@ let master = null;
       master = { variants: [{ url: SRC, bw: 0, res: 'Single quality' }], audios: [] };
       $('q').replaceChildren(new Option('Single quality', 0));
     }
+    // The website told us which quality the user picked: preselect the closest one not above it.
+    const want = parseInt(q.get('h'), 10) || 0;
+    if (want && master.variants.length > 1) {
+      const hs = master.variants.map((v, i) => ({ i, h: parseInt((v.res.split('x')[1]) || '0', 10) })).filter(x => x.h);
+      const best = hs.filter(x => x.h <= want).sort((a, b) => b.h - a.h)[0] || hs.sort((a, b) => a.h - b.h)[0];
+      if (best) $('q').value = best.i;
+    }
     const upd = () => {
       const v = master.variants[$('q').value];
       const a = v.audio && master.audios.find(x => x.group === v.audio);

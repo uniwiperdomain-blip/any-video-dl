@@ -68,9 +68,12 @@ async function maybeStart(tabId, item) {
   await chrome.storage.session.remove(k);
   if (Date.now() - g.t > 180000) return;
   const tab = await chrome.tabs.get(tabId);
-  const title = (tab.title || 'video').replace(/\s*[-|–].*$/, '').trim() || 'video';
+  // Prefer the title the website already showed the user; fall back to the tab title.
+  const title = g.title || (tab.title || 'video').replace(/\s*[-|–].*$/, '').trim() || 'video';
   if (item.kind === 'hls') {
-    await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams({ src: item.url, ref: tab.url, title }) });
+    const params = { src: item.url, ref: tab.url, title };
+    if (g.height) params.h = String(g.height);
+    await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams(params) });
   } else {
     await allowReferer([new URL(item.url).hostname], tab.url);
     const e = (new URL(item.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
@@ -78,11 +81,11 @@ async function maybeStart(tabId, item) {
   }
   chrome.scripting.executeScript({ target: { tabId }, func: () => { const b = document.getElementById('avdl-banner'); if (b) b.remove(); } }).catch(() => {});
 }
-async function grab(url) {
+async function grab(url, title, height) {
   let u; try { u = new URL(url); } catch { return { ok: false, error: 'Invalid link' }; }
   if (!/^https?:$/.test(u.protocol)) return { ok: false, error: 'Invalid link' };
   const tab = await chrome.tabs.create({ url: u.toString(), active: true });
-  await chrome.storage.session.set({ [gkey(tab.id)]: { t: Date.now() } });
+  await chrome.storage.session.set({ [gkey(tab.id)]: { t: Date.now(), title: String(title || '').slice(0, 200), height: Math.max(0, Math.min(Number(height) || 0, 8640)) } });
   return { ok: true };
 }
 function pageAssist() { // runs inside the grabbed page: banner + try to start the player
@@ -122,7 +125,7 @@ chrome.runtime.onMessage.addListener((msg, _s, send) => {
   (async () => {
     if (msg.type === 'referer') { await allowReferer(msg.hosts || [], msg.ref); return send({ ok: true }); }
     if (msg.type === 'openUpdate') { await chrome.tabs.create({ url: chrome.runtime.getURL('update.html') }); return send({ ok: true }); }
-    if (msg.type === 'grab') return send(await grab(msg.url));
+    if (msg.type === 'grab') return send(await grab(msg.url, msg.title, msg.height));
     if (msg.type === 'download') {
       await allowReferer([new URL(msg.url).hostname], msg.ref);
       const ext = (new URL(msg.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'mp4';

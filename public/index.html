@@ -59,6 +59,7 @@
   <section id="res">
     <img id="th" alt="">
     <div class="meta"><b id="ti"></b><span id="su"></span></div>
+    <label id="extrow" hidden style="display:none;padding:0 16px 14px;color:var(--mute);font-size:.9rem"><input type="checkbox" id="useExt"> Download with my browser extension (uses your own connection &amp; logins — use this when a site blocks the server)</label>
     <div id="opts"></div>
   </section>
   <footer id="ver" style="margin-top:6px"></footer>
@@ -111,15 +112,21 @@ async function startDownload(href) {
 $('qc').onclick = () => { if (ticket) fetch('/api/queue/' + ticket, {method:'DELETE'}); stopQ(); showQ(''); };
 addEventListener('pagehide', () => { if (ticket) navigator.sendBeacon && fetch('/api/queue/' + ticket, {method:'DELETE', keepalive:true}); });
 
+const sel = { title: '', height: 0 }; // the video/quality the user last picked (handed to the extension)
 {
   const p = new URLSearchParams(location.search), e = p.get('error'), u = p.get('u');
   if (u) $('u').value = u;
+  if (p.get('t')) sel.title = p.get('t');
+  if (p.get('h')) sel.height = +p.get('h') || 0;
   if (e) { $('err').textContent = e; }
   if (e || u) history.replaceState(null, '', '/');
 }
 // ---- browser extension bridge ----
 const extVersion = () => document.documentElement.dataset.avdlExt || null;
 function syncExt() {
+  const hasE = !!extVersion();
+  $('extrow').style.display = hasE ? 'block' : 'none';
+  if (hasE && !syncExt.init) { syncExt.init = true; $('useExt').checked = localStorage.getItem('useExt') === '1'; $('useExt').onchange = () => localStorage.setItem('useExt', $('useExt').checked ? '1' : '0'); }
   const has = !!extVersion(), bad = !!$('err').textContent;
   $('xbox').hidden = !(has && ($('u').value.trim() || bad));
   $('xget').hidden = has || !bad;
@@ -130,7 +137,7 @@ document.addEventListener('avdl-ready', syncExt);
 $('xbtn').onclick = () => {
   const url = $('u').value.trim(); if (!url) return;
   $('xmsg').textContent = 'Opening…';
-  window.postMessage({ avdl: 'req', type: 'grab', url }, '*');
+  window.postMessage({ avdl: 'req', type: 'grab', url, title: sel.title, height: sel.height }, '*');
 };
 window.addEventListener('message', e => {
   if (e.source !== window || !e.data || e.data.avdl !== 'res' || e.data.type !== 'grab') return;
@@ -171,7 +178,14 @@ $('f').addEventListener('submit', async e => {
       if (d.ref) q.set('ref', d.ref);
       if (o.type === 'video') { q.set('height', o.height || 0); if (o.merge) q.set('merge', '1'); }
       a.href = '/api/download?' + q;
-      a.onclick = e => { e.preventDefault(); startDownload(a.getAttribute('href')); };
+      a.onclick = e => {
+        e.preventDefault();
+        sel.title = d.title; sel.height = o.type === 'video' ? (o.height || 0) : 0;
+        if (extVersion() && $('useExt').checked && o.type === 'video') {
+          $('xmsg').textContent = 'Opening…'; $('xbox').hidden = false;
+          window.postMessage({ avdl: 'req', type: 'grab', url, title: d.title, height: sel.height }, '*');
+        } else startDownload(a.getAttribute('href'));
+      };
       a.textContent = o.type === 'audio' ? `Audio (${o.ext})` : `${o.height ? o.height + 'p' : 'Video'} · ${o.ext}`;
       return a;
     }));
