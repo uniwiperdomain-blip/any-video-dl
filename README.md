@@ -19,6 +19,9 @@ docker build -t any-video-dl . && docker run --rm -p 3000:3000 any-video-dl
 3. Optional env vars: `MAX_CONCURRENT` (default 4), `MAX_PER_IP` (default 2 downloads in progress or queued per visitor), `MAX_QUEUE` (default 50).
 4. To pick up new yt-dlp releases (sites change often), just **redeploy/rebuild** — the Dockerfile fetches the latest binary.
 
+## Browser extension
+Chromium extension in `extension/`, served as a zip at `/extension.zip` with install instructions at `/extension`. Bump `extension/manifest.json` version when you change it: installed copies show a ↑ badge and can click-to-update from the site.
+
 ## Notes
 - If yt-dlp can't read a page, a headless Chromium (Playwright) opens it, waits for the player to request its video/stream, and hands that URL to yt-dlp. Disable with `BROWSER_FALLBACK=0`; `MAX_BROWSER` (default 1) caps parallel browser pages. Needs ~1 GB RAM headroom.
 - The footer shows version, content-hash build id (changes on every code change) and start time, also at `/api/version`.

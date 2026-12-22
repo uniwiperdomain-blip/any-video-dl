@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Download stream</title><link rel="stylesheet" href="ui.css">
+<style>body{padding:24px;max-width:560px;margin:0 auto}.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-top:14px}
+select{width:100%;padding:9px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);font:inherit}
+.bar{height:10px;background:var(--bd);border-radius:99px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;width:0;background:var(--acc)}
+label{display:block;margin-top:10px}</style></head>
+<body>
+  <h1 id="t">Download stream</h1>
+  <p class="mute small" id="src"></p>
+  <div class="card" id="setup" hidden>
+    <label>Quality<select id="q"></select></label>
+    <label id="audioRow" hidden><input type="checkbox" id="audio" checked> Also save the separate audio track (this stream keeps video and audio apart)</label>
+    <label id="rawRow" hidden><input type="checkbox" id="raw"> Keep as raw .ts (skip conversion to .mp4)</label>
+    <p class="mute small" id="info"></p>
+    <button id="go">Choose where to save &amp; start</button>
+  </div>
+  <div class="card" id="prog" hidden>
+    <div id="pt">Starting…</div><div class="bar"><i id="pb"></i></div>
+    <div class="mute small" id="ps"></div>
+    <button class="alt" id="cancel">Cancel</button>
+  </div>
+  <p id="err" class="err"></p>
+  <script src="lib/mux.min.js"></script>
+  <script src="downloader.js"></script>
+</body></html>

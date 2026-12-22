@@ -1,6 +1,8 @@
 'use strict';
 const express = require('express');
 const resolver = require('./resolve');
+const { walk, makeZip } = require('./zip');
+const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const dns = require('node:dns').promises;
 const net = require('node:net');
@@ -18,7 +20,7 @@ const app = express();
 app.set('trust proxy', true); // behind Dokploy/Traefik
 app.disable('x-powered-by');
 app.use(express.json({ limit: '4kb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 // ---------- helpers ----------
 function isPrivateIp(ip) {
@@ -280,6 +282,19 @@ const VERSION = (() => {
   return { version: require('./package.json').version, build: h.update('').digest('hex').slice(0, 7), commit: commit || null, started: new Date().toISOString(), browser: resolver.ENABLED };
 })();
 app.get('/api/version', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(VERSION); });
+
+// ---------- browser extension (served as a zip, always the current code) ----------
+const EXT_DIR = path.join(__dirname, 'extension');
+const extVersion = () => { try { return JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'manifest.json'), 'utf8')).version; } catch { return null; } };
+app.get('/api/extension-version', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ version: extVersion() }); });
+app.get('/extension.zip', (req, res) => {
+  if (!extVersion()) return res.status(404).send('Extension not available');
+  const origin = `${req.protocol}://${req.get('host')}`;
+  const files = walk(EXT_DIR).filter(f => f.name !== 'config.json');
+  files.push({ name: 'config.json', data: Buffer.from(JSON.stringify({ server: origin }, null, 2)) });
+  res.set({ 'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="any-video-downloader-extension-${extVersion()}.zip"` });
+  res.end(makeZip(files));
+});
 
 app.get('/healthz', (_req, res) => res.send('ok'));
 

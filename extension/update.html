@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Update extension</title><link rel="stylesheet" href="ui.css">
+<style>body{padding:24px;max-width:540px;margin:0 auto}.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px;margin-top:14px}</style></head>
+<body>
+  <h1>Update Any Video Downloader Helper</h1>
+  <div class="card">
+    <p>Installed: <b id="cur"></b><br>Latest: <b id="latest">checking…</b></p>
+    <p class="mute small" id="folderInfo"></p>
+    <button id="pick" class="alt">Select the extension folder</button>
+    <button id="go" disabled>Update now</button>
+    <p id="msg" class="mute"></p>
+  </div>
+  <p class="mute small">Select the same folder you chose in “Load unpacked” (the one that contains manifest.json). This is needed once; the browser remembers it.</p>
+  <script src="update.js"></script>
+</body></html>

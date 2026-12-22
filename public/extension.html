@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser extension — Any Video Downloader</title>
+<style>
+  :root,:root[data-theme=dark]{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mute:#8b92a5;--acc:#4f8cff;--bd:#272b36;color-scheme:dark}
+  :root[data-theme=light]{--bg:#f4f6fa;--card:#fff;--fg:#16181d;--mute:#667085;--bd:#e3e6ee;color-scheme:light}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:6vh 16px}
+  main{max-width:640px;margin:0 auto}
+  a{color:var(--acc)} h1{margin:0 0 6px} h2{margin:28px 0 8px;font-size:1.15rem}
+  .sub,.mute{color:var(--mute)}
+  .btn{display:inline-block;padding:12px 20px;border-radius:10px;background:var(--acc);color:#fff;font-weight:600;text-decoration:none;margin:12px 0}
+  ol{padding-left:22px} li{margin:8px 0}
+  code{background:var(--card);border:1px solid var(--bd);padding:1px 7px;border-radius:6px;font-size:.92em;user-select:all}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:4px 18px 14px;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <p><a href="/">← Back to the downloader</a></p>
+  <h1>Browser extension</h1>
+  <p class="sub">For sites the web downloader can’t read (bot protection, JavaScript players, logins). The extension runs in <em>your</em> browser, so the video comes straight from the site to your computer — nothing passes through this server.</p>
+
+  <a class="btn" id="dl" href="/extension.zip">⬇ Download extension (.zip) <span id="v"></span></a>
+  <p class="mute small">Works in Chrome, Edge, Brave, Opera and other Chromium browsers (desktop). Firefox and mobile browsers are not supported yet.</p>
+
+  <div class="card">
+    <h2>Install (one time, about a minute)</h2>
+    <ol>
+      <li>Download the zip above and <b>unzip it</b> to a folder you will keep (for example <code>Documents\any-video-extension</code>). Don’t delete this folder — the browser loads the extension from it.</li>
+      <li>Open the extensions page: type <code>chrome://extensions</code> in the address bar (Edge: <code>edge://extensions</code>, Brave: <code>brave://extensions</code>).</li>
+      <li>Turn on <b>Developer mode</b> (toggle in the top-right corner, or left sidebar on Edge).</li>
+      <li>Click <b>Load unpacked</b> and select the unzipped folder (the one containing <code>manifest.json</code>).</li>
+      <li>Click the puzzle-piece icon in the toolbar and <b>pin</b> “Any Video Downloader Helper”.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>How to use it</h2>
+    <ol>
+      <li>Open the page with the video and <b>press play</b> (the extension sees what the player loads).</li>
+      <li>Click the extension icon. A badge shows how many videos were found.</li>
+      <li>Pick one and click <b>Download</b>.
+        <ul>
+          <li><b>Video</b> (mp4/webm) — handed to your browser’s normal downloads.</li>
+          <li><b>HLS stream</b> — opens a small page: choose the quality, choose where to save, and it is assembled in your browser and written straight to disk as an .mp4. Keep that tab open until it’s done.</li>
+        </ul>
+      </li>
+      <li>Not working? Use <b>Copy link</b> and paste it into the web downloader.</li>
+    </ol>
+    <p class="mute">Not supported: DRM-protected video (Netflix, Disney+, etc.), and DASH (<code>.mpd</code>) streams for now.</p>
+  </div>
+
+  <div class="card">
+    <h2>Updating</h2>
+    <p>The extension checks this website for new versions. When one is available, its icon shows a <b>↑</b> badge and the popup has an <b>Update now</b> link.</p>
+    <ol>
+      <li>Click <b>Update now</b>.</li>
+      <li>The first time only, click <b>Select the extension folder</b> and choose the folder you installed from, then allow access.</li>
+      <li>Click <b>Update now</b> — files are replaced and the extension reloads itself.</li>
+    </ol>
+    <p class="mute">Or manually: download the zip again, unzip over the old folder, then press the reload ⟳ button on the extension’s card at <code>chrome://extensions</code>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Permissions, explained</h2>
+    <p>The extension asks for access to all sites so it can see the video requests of the page you’re on and fetch the video with your cookies. It stores a short list of detected videos for each open tab, only in memory, and it sends nothing anywhere. The only network call it makes to this site is a version check.</p>
+  </div>
+</main>
+<script>
+document.documentElement.dataset.theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+fetch('/api/extension-version').then(r => r.json()).then(d => { if (d.version) document.getElementById('v').textContent = 'v' + d.version; });
+</script>
+</body>
+</html>

@@ -15,7 +15,8 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN npm install --omit=dev && npm cache clean --force \
  && npx playwright-core install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/* && chmod -R a+rX /ms-playwright
-COPY server.js resolve.js ./
+COPY server.js resolve.js zip.js ./
+COPY extension ./extension
 COPY public ./public
 
 ENV NODE_ENV=production PORT=3000
