@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Any Video Downloader</title>
+<style>
+  :root{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mute:#8b92a5;--acc:#4f8cff;--err:#ff6b6b;--bd:#272b36}
+  @media(prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--fg:#16181d;--mute:#667085;--bd:#e3e6ee}}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:grid;place-items:start center;padding:8vh 16px}
+  main{width:100%;max-width:560px}
+  h1{font-size:1.6rem;margin:0 0 4px} p.sub{margin:0 0 20px;color:var(--mute)}
+  form{display:flex;gap:8px}
+  input{flex:1;min-width:0;padding:12px 14px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font:inherit}
+  input:focus{outline:2px solid var(--acc);border-color:transparent}
+  button,a.btn{padding:12px 18px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;text-align:center}
+  button:disabled{opacity:.6;cursor:wait}
+  #err{color:var(--err);margin:14px 0 0;min-height:1.5em}
+  #res{display:none;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:14px;overflow:hidden}
+  #res img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}
+  .meta{padding:14px 16px 4px} .meta b{display:block;word-break:break-word} .meta span{color:var(--mute);font-size:.9rem}
+  #opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;padding:12px 16px 16px}
+  #opts a.btn{background:transparent;color:var(--fg);border:1px solid var(--bd);padding:10px}
+  #opts a.btn:hover{border-color:var(--acc);color:var(--acc)}
+  footer{margin-top:28px;color:var(--mute);font-size:.8rem}
+</style>
+</head>
+<body>
+<main>
+  <h1>Any Video Downloader</h1>
+  <p class="sub">Paste a link, pick a quality, download. Nothing is stored on the server.</p>
+  <form id="f">
+    <input id="u" type="url" placeholder="https://…" required autofocus autocomplete="off">
+    <button id="go">Fetch</button>
+  </form>
+  <div id="err" role="alert"></div>
+  <section id="res">
+    <img id="th" alt="">
+    <div class="meta"><b id="ti"></b><span id="su"></span></div>
+    <div id="opts"></div>
+  </section>
+  <footer>Only download content you have the right to save. Supports 1000+ sites via yt-dlp.</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fmtDur = s => s ? [Math.floor(s/3600), Math.floor(s%3600/60), Math.floor(s%60)].map((n,i)=>i&&n<10?'0'+n:n).filter((n,i)=>i||n).join(':') : '';
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const url = $('u').value.trim();
+  $('err').textContent = ''; $('res').style.display = 'none';
+  $('go').disabled = true; $('go').textContent = 'Fetching…';
+  try {
+    const r = await fetch('/api/info', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Failed');
+    $('ti').textContent = d.title;
+    $('su').textContent = [d.uploader, d.site, fmtDur(d.duration)].filter(Boolean).join(' · ');
+    $('th').style.display = d.thumbnail ? '' : 'none';
+    if (d.thumbnail) $('th').src = d.thumbnail;
+    $('opts').replaceChildren(...d.options.map(o => {
+      const a = document.createElement('a'); a.className = 'btn';
+      const q = new URLSearchParams({url, title: d.title, type: o.type, ext: o.ext});
+      if (o.type === 'video') { q.set('height', o.height || 0); if (o.merge) q.set('merge', '1'); }
+      a.href = '/api/download?' + q;
+      a.textContent = o.type === 'audio' ? `Audio (${o.ext})` : `${o.height ? o.height + 'p' : 'Video'} · ${o.ext}`;
+      return a;
+    }));
+    $('res').style.display = 'block';
+  } catch (x) { $('err').textContent = x.message; }
+  $('go').disabled = false; $('go').textContent = 'Fetch';
+});
+</script>
+</body>
+</html>

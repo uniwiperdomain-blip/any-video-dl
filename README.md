@@ -1,0 +1,26 @@
+# any-video-dl
+
+Lightweight video downloader website. Paste a URL, pick a quality, and the file is streamed
+straight from [yt-dlp](https://github.com/yt-dlp/yt-dlp) to your browser. **Nothing is written to
+disk or kept on the server** — the download is a live pipe that stops when you cancel.
+
+- Backend: Node + Express (single dependency), `yt-dlp` + `ffmpeg` in the container
+- Frontend: one static HTML page
+- Guards: public http(s) URLs only (SSRF check), global + per-IP concurrency limits
+
+## Run locally
+```bash
+docker build -t any-video-dl . && docker run --rm -p 3000:3000 any-video-dl
+```
+
+## Deploy on Dokploy
+1. Create an **Application**, source = this GitHub repo, build type = **Dockerfile**.
+2. Set the container port to `3000` and attach your domain (HTTPS via Traefik).
+3. Optional env vars: `MAX_CONCURRENT` (default 4), `MAX_PER_IP` (default 2).
+4. To pick up new yt-dlp releases (sites change often), just **redeploy/rebuild** — the Dockerfile fetches the latest binary.
+
+## Notes
+- Progressive formats download as their native container (mp4/webm). Higher qualities that need
+  video+audio merging are streamed as `.mkv` (merging to a pipe can't produce a seekable mp4).
+- Some sites (e.g. YouTube) may block datacenter IPs; that is a host/IP limitation, not an app bug.
+- Use only for content you are allowed to download.
