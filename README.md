@@ -22,5 +22,5 @@ docker build -t any-video-dl . && docker run --rm -p 3000:3000 any-video-dl
 ## Notes
 - Progressive formats download as their native container (mp4/webm). Higher qualities that need
   video+audio merging are streamed as `.mkv` (merging to a pipe can't produce a seekable mp4).
-- Some sites (e.g. YouTube) may block datacenter IPs; that is a host/IP limitation, not an app bug.
+- Generic-extractor pages are fetched with a browser-like TLS fingerprint (curl_cffi); set `IMPERSONATE=0` to disable. Sites with stricter protection (or that block datacenter IPs) can still fail.
 - Use only for content you are allowed to download.

@@ -43,7 +43,9 @@ async function validateUrl(raw) {
   return u.toString();
 }
 
-const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config'];
+// IMPERSONATE=0 disables the browser-like TLS fingerprint used for the generic extractor.
+const impersonate = process.env.IMPERSONATE === '0' ? [] : ['--extractor-args', 'generic:impersonate', '--js-runtimes', 'node'];
+const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config', ...impersonate];
 const procEnv = { ...process.env, HOME: '/tmp', XDG_CACHE_HOME: '/tmp' };
 
 // Turn raw yt-dlp errors into something readable.

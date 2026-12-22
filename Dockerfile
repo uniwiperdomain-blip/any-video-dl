@@ -1,12 +1,12 @@
 FROM node:22-slim
 
-# ffmpeg is needed by yt-dlp to merge video+audio / handle HLS; the yt-dlp
-# standalone binary needs no Python.
+# yt-dlp (pip, with curl_cffi so it can present a real-browser TLS fingerprint to sites that
+# reject plain scripts, and yt-dlp-ejs for JS-based extractors) + ffmpeg for merging/HLS.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
- && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o /usr/local/bin/yt-dlp \
- && chmod +x /usr/local/bin/yt-dlp \
- && apt-get purge -y curl && apt-get autoremove -y \
+ && apt-get install -y --no-install-recommends ffmpeg ca-certificates python3 python3-venv \
+ && python3 -m venv /opt/ytdlp \
+ && /opt/ytdlp/bin/pip install --no-cache-dir "yt-dlp[default,curl-cffi]" \
+ && ln -s /opt/ytdlp/bin/yt-dlp /usr/local/bin/yt-dlp \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
