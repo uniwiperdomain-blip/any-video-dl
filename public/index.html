@@ -45,6 +45,10 @@
     <input id="u" type="url" placeholder="https://…" required autofocus autocomplete="off">
     <button id="go">Fetch</button>
   </form>
+  <div id="xupd" hidden style="margin-top:14px;padding:10px 14px;border-radius:10px;background:var(--acc);color:#fff">
+    A new version of the browser extension is available (<span id="xnew"></span>, you have <span id="xcur"></span>).
+    <button id="xupbtn" type="button" style="background:#fff;color:#16181d;padding:6px 12px;margin-left:8px">Update now</button>
+  </div>
   <div id="err" role="alert"></div>
   <div id="xbox" hidden>
     <button id="xbtn" type="button">Download with the browser extension</button>
@@ -133,6 +137,18 @@ window.addEventListener('message', e => {
   $('xmsg').textContent = e.data.ok ? 'Opened in a new tab — the download starts when the video loads (press play if needed).' : (e.data.error || 'The extension could not open the link.');
 });
 syncExt();
+{
+  const isNewer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+  const checkExtUpdate = async () => {
+    const cur = extVersion(); if (!cur) return;
+    try {
+      const latest = (await (await fetch('/api/extension-version', { cache: 'no-store' })).json()).version;
+      if (latest && isNewer(latest, cur)) { $('xnew').textContent = 'v' + latest; $('xcur').textContent = 'v' + cur; $('xupd').hidden = false; }
+    } catch {}
+  };
+  $('xupbtn').onclick = () => window.postMessage({ avdl: 'req', type: 'update' }, '*');
+  document.addEventListener('avdl-ready', checkExtUpdate); checkExtUpdate();
+}
 const fmtDur = s => s ? [Math.floor(s/3600), Math.floor(s%3600/60), Math.floor(s%60)].map((n,i)=>i&&n<10?'0'+n:n).filter((n,i)=>i||n).join(':') : '';
 $('f').addEventListener('submit', async e => {
   e.preventDefault();

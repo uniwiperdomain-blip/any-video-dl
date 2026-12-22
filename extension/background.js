@@ -121,6 +121,7 @@ const safeName = s => (String(s || 'video').replace(/[\\/:*?"<>|\x00-\x1f]/g, ''
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   (async () => {
     if (msg.type === 'referer') { await allowReferer(msg.hosts || [], msg.ref); return send({ ok: true }); }
+    if (msg.type === 'openUpdate') { await chrome.tabs.create({ url: chrome.runtime.getURL('update.html') }); return send({ ok: true }); }
     if (msg.type === 'grab') return send(await grab(msg.url));
     if (msg.type === 'download') {
       await allowReferer([new URL(msg.url).hostname], msg.ref);

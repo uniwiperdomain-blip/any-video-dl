@@ -1,7 +1,21 @@
 'use strict';
 const $ = id => document.getElementById(id);
 $('ver').textContent = chrome.runtime.getManifest().version;
-chrome.storage.local.get('update').then(({ update }) => { if (update) { $('uv').textContent = 'v' + update; $('upd').hidden = false; } });
+const isNewer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function checkNow() {
+  $('chk').textContent = 'Checking…';
+  try {
+    const cfg = await (await fetch(chrome.runtime.getURL('config.json'))).json();
+    const v = (await (await fetch(cfg.server + '/api/extension-version', { cache: 'no-store' })).json()).version;
+    const newer = isNewer(v, chrome.runtime.getManifest().version);
+    await chrome.storage.local.set({ update: newer ? v : null });
+    chrome.action.setBadgeText({ text: newer ? '↑' : '' }).catch(() => {});
+    $('upd').hidden = !newer; $('uv').textContent = 'v' + v;
+    $('chk').textContent = newer ? 'Update available' : 'Up to date ✔';
+  } catch { $('chk').textContent = 'Could not check'; }
+}
+$('chk').onclick = e => { e.preventDefault(); checkNow(); };
+checkNow();
 
 const fmtSize = n => !n ? '' : n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' KB';
 const LABEL = { hls: 'HLS stream', dash: 'DASH stream', video: 'Video', audio: 'Audio' };
