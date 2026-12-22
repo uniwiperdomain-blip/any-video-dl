@@ -3,6 +3,7 @@ const express = require('express');
 const { spawn } = require('node:child_process');
 const dns = require('node:dns').promises;
 const net = require('node:net');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -47,9 +48,33 @@ const procEnv = { ...process.env, HOME: '/tmp', XDG_CACHE_HOME: '/tmp' };
 
 const safeName = s => (String(s || 'video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120)) || 'video';
 
-let active = 0;
-const perIp = new Map();
-const dec = ip => { active--; const n = (perIp.get(ip) || 1) - 1; n ? perIp.set(ip, n) : perIp.delete(ip); };
+// ---------- queue ----------
+// A "ticket" is a download slot reservation. States: waiting -> ready (slot granted, must be claimed
+// within READY_TTL_MS) -> active (download streaming). Waiting tickets expire if the client stops polling.
+const MAX_QUEUE = Number(process.env.MAX_QUEUE) || 50;
+const POLL_TTL_MS = 15_000, READY_TTL_MS = 30_000;
+const tickets = new Map(); // id -> { ip, state, seen, readyAt }
+const queue = []; // ids of waiting tickets, FIFO
+const slotsUsed = () => { let n = 0; for (const t of tickets.values()) if (t.state !== 'waiting') n++; return n; };
+function pump() {
+  while (queue.length && slotsUsed() < MAX_JOBS) {
+    const t = tickets.get(queue.shift());
+    if (t) { t.state = 'ready'; t.readyAt = Date.now(); }
+  }
+}
+function release(id) {
+  const i = queue.indexOf(id);
+  if (i >= 0) queue.splice(i, 1);
+  tickets.delete(id);
+  pump();
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, t] of tickets) {
+    if ((t.state === 'waiting' && now - t.seen > POLL_TTL_MS) || (t.state === 'ready' && now - t.readyAt > READY_TTL_MS)) release(id);
+  }
+  pump();
+}, 5000).unref();
 
 // ---------- API ----------
 app.post('/api/info', async (req, res) => {
@@ -91,6 +116,34 @@ app.post('/api/info', async (req, res) => {
   });
 });
 
+app.post('/api/queue/join', (req, res) => {
+  const ip = req.ip;
+  let mine = 0;
+  for (const t of tickets.values()) if (t.ip === ip) mine++;
+  if (mine >= MAX_JOBS_PER_IP) return res.status(429).json({ error: `You already have ${mine} download(s) in progress or queued` });
+  if (queue.length >= MAX_QUEUE) return res.status(503).json({ error: 'The queue is full, please try again later' });
+  const id = randomUUID();
+  tickets.set(id, { ip, state: 'waiting', seen: Date.now(), readyAt: 0 });
+  queue.push(id);
+  pump();
+  res.json({ id, ...ticketStatus(id) });
+});
+function ticketStatus(id) {
+  const t = tickets.get(id);
+  if (!t) return { state: 'gone' };
+  return { state: t.state, position: t.state === 'waiting' ? queue.indexOf(id) + 1 : 0, queued: queue.length };
+}
+app.get('/api/queue/:id', (req, res) => {
+  const t = tickets.get(req.params.id);
+  if (t) t.seen = Date.now();
+  res.json(ticketStatus(req.params.id));
+});
+app.delete('/api/queue/:id', (req, res) => {
+  const t = tickets.get(req.params.id);
+  if (t && t.state !== 'active') release(req.params.id);
+  res.json({ ok: true });
+});
+
 app.get('/api/download', async (req, res) => {
   const { type, title } = req.query;
   const ext = EXT_OK.has(req.query.ext) ? req.query.ext : 'mp4';
@@ -99,10 +152,10 @@ app.get('/api/download', async (req, res) => {
   let url;
   try { url = await validateUrl(req.query.url); } catch (e) { return res.status(400).json({ error: e.message }); }
 
-  const ip = req.ip;
-  if (active >= MAX_JOBS || (perIp.get(ip) || 0) >= MAX_JOBS_PER_IP)
-    return res.status(429).json({ error: 'Server is busy, please try again in a moment' });
-  active++; perIp.set(ip, (perIp.get(ip) || 0) + 1);
+  const tid = String(req.query.ticket || '');
+  const ticket = tickets.get(tid);
+  if (!ticket || ticket.state !== 'ready') return res.status(410).json({ error: 'Your download slot expired, please try again' });
+  ticket.state = 'active';
 
   let format;
   if (type === 'audio') format = 'ba/b';
@@ -112,7 +165,7 @@ app.get('/api/download', async (req, res) => {
   const args = [...baseArgs, '-f', format, '--merge-output-format', 'mkv', '-o', '-', '--quiet', url];
   const p = spawn(YTDLP, args, { env: procEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let err = '', started = false, finished = false;
-  const done = () => { if (!finished) { finished = true; dec(ip); } };
+  const done = () => { if (!finished) { finished = true; release(tid); } };
   p.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-10000); });
   p.on('error', () => { done(); if (!res.headersSent) res.status(500).json({ error: 'yt-dlp is not available on the server' }); });
   p.on('close', code => {

@@ -16,7 +16,7 @@ docker build -t any-video-dl . && docker run --rm -p 3000:3000 any-video-dl
 ## Deploy on Dokploy
 1. Create an **Application**, source = this GitHub repo, build type = **Dockerfile**.
 2. Set the container port to `3000` and attach your domain (HTTPS via Traefik).
-3. Optional env vars: `MAX_CONCURRENT` (default 4), `MAX_PER_IP` (default 2).
+3. Optional env vars: `MAX_CONCURRENT` (default 4), `MAX_PER_IP` (default 2 downloads in progress or queued per visitor), `MAX_QUEUE` (default 50).
 4. To pick up new yt-dlp releases (sites change often), just **redeploy/rebuild** — the Dockerfile fetches the latest binary.
 
 ## Notes

@@ -5,8 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Any Video Downloader</title>
 <style>
-  :root{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mute:#8b92a5;--acc:#4f8cff;--err:#ff6b6b;--bd:#272b36}
-  @media(prefers-color-scheme:light){:root{--bg:#f4f6fa;--card:#fff;--fg:#16181d;--mute:#667085;--bd:#e3e6ee}}
+  :root,:root[data-theme=dark]{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mute:#8b92a5;--acc:#4f8cff;--err:#ff6b6b;--bd:#272b36;color-scheme:dark}
+  :root[data-theme=light]{--bg:#f4f6fa;--card:#fff;--fg:#16181d;--mute:#667085;--bd:#e3e6ee;--err:#d92d20;color-scheme:light}
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  #theme{padding:8px 11px;background:var(--card);color:var(--fg);border:1px solid var(--bd);font-size:1.1rem;line-height:1}
+  #q{display:none;margin-top:16px;padding:14px 16px;background:var(--card);border:1px solid var(--bd);border-radius:14px;align-items:center;justify-content:space-between;gap:12px}
+  #q button{background:transparent;color:var(--fg);border:1px solid var(--bd);padding:8px 14px}
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:grid;place-items:start center;padding:8vh 16px}
   main{width:100%;max-width:560px}
@@ -28,13 +32,19 @@
 </head>
 <body>
 <main>
-  <h1>Any Video Downloader</h1>
-  <p class="sub">Paste a link, pick a quality, download. Nothing is stored on the server.</p>
+  <header>
+    <div>
+      <h1>Any Video Downloader</h1>
+      <p class="sub">Paste a link, pick a quality, download. Nothing is stored on the server.</p>
+    </div>
+    <button id="theme" type="button" aria-label="Toggle dark/light mode"></button>
+  </header>
   <form id="f">
     <input id="u" type="url" placeholder="https://…" required autofocus autocomplete="off">
     <button id="go">Fetch</button>
   </form>
   <div id="err" role="alert"></div>
+  <div id="q" role="status"><span id="qt"></span><button id="qc" type="button">Cancel</button></div>
   <section id="res">
     <img id="th" alt="">
     <div class="meta"><b id="ti"></b><span id="su"></span></div>
@@ -43,7 +53,51 @@
   <footer>Only download content you have the right to save. Supports 1000+ sites via yt-dlp.</footer>
 </main>
 <script>
+(() => {
+  const r = document.documentElement, saved = localStorage.getItem('theme');
+  r.dataset.theme = saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+})();
 const $ = id => document.getElementById(id);
+const syncTheme = () => { $('theme').textContent = document.documentElement.dataset.theme === 'dark' ? '☀️' : '🌙'; };
+$('theme').onclick = () => {
+  const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t; localStorage.setItem('theme', t); syncTheme();
+};
+syncTheme();
+
+// ---- queue: reserve a slot, wait our turn, then start the (streamed) download ----
+let ticket = null, pollTimer = null;
+const showQ = msg => { $('q').style.display = msg ? 'flex' : 'none'; $('qt').textContent = msg || ''; };
+function stopQ() { clearTimeout(pollTimer); pollTimer = null; ticket = null; }
+async function startDownload(href) {
+  if (ticket) return;
+  showQ('Checking availability…'); $('err').textContent = '';
+  try {
+    const r = await fetch('/api/queue/join', {method:'POST'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not join the queue');
+    ticket = d.id;
+    const poll = async (s) => {
+      if (!ticket) return;
+      if (s.state === 'ready') {
+        const t = ticket; stopQ();
+        showQ('Starting download… check your browser’s downloads.');
+        location.href = href + '&ticket=' + t;
+        setTimeout(() => showQ(''), 6000);
+        return;
+      }
+      if (s.state === 'gone') { stopQ(); showQ(''); $('err').textContent = 'Your place in the queue expired, please try again.'; return; }
+      showQ(`Server is busy — you are #${s.position} in the queue. Keep this tab open.`);
+      pollTimer = setTimeout(async () => {
+        try { poll(await (await fetch('/api/queue/' + ticket)).json()); } catch { pollTimer = setTimeout(() => poll(s), 3000); }
+      }, 1500);
+    };
+    poll(d);
+  } catch (x) { stopQ(); showQ(''); $('err').textContent = x.message; }
+}
+$('qc').onclick = () => { if (ticket) fetch('/api/queue/' + ticket, {method:'DELETE'}); stopQ(); showQ(''); };
+addEventListener('pagehide', () => { if (ticket) navigator.sendBeacon && fetch('/api/queue/' + ticket, {method:'DELETE', keepalive:true}); });
+
 const fmtDur = s => s ? [Math.floor(s/3600), Math.floor(s%3600/60), Math.floor(s%60)].map((n,i)=>i&&n<10?'0'+n:n).filter((n,i)=>i||n).join(':') : '';
 $('f').addEventListener('submit', async e => {
   e.preventDefault();
@@ -63,6 +117,7 @@ $('f').addEventListener('submit', async e => {
       const q = new URLSearchParams({url, title: d.title, type: o.type, ext: o.ext});
       if (o.type === 'video') { q.set('height', o.height || 0); if (o.merge) q.set('merge', '1'); }
       a.href = '/api/download?' + q;
+      a.onclick = e => { e.preventDefault(); startDownload(a.getAttribute('href')); };
       a.textContent = o.type === 'audio' ? `Audio (${o.ext})` : `${o.height ? o.height + 'p' : 'Video'} · ${o.ext}`;
       return a;
     }));
