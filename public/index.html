@@ -20,6 +20,8 @@
   input:focus{outline:2px solid var(--acc);border-color:transparent}
   button,a.btn{padding:12px 18px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;text-align:center}
   button:disabled{opacity:.6;cursor:wait}
+  #xbox{margin-top:10px} #xbox button{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+  #xmsg{font-size:.9rem;margin-left:8px}
   #err{color:var(--err);margin:14px 0 0;min-height:1.5em}
   #res{display:none;margin-top:16px;background:var(--card);border:1px solid var(--bd);border-radius:14px;overflow:hidden}
   #res img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000}
@@ -44,6 +46,11 @@
     <button id="go">Fetch</button>
   </form>
   <div id="err" role="alert"></div>
+  <div id="xbox" hidden>
+    <button id="xbtn" type="button">Download with the browser extension</button>
+    <span id="xmsg" class="mute"></span>
+  </div>
+  <p id="xget" hidden class="mute">Blocked sites usually work with the <a href="/extension" style="color:var(--acc)">browser extension</a>, which downloads using your own connection.</p>
   <div id="q" role="status"><span id="qt"></span><button id="qc" type="button">Cancel</button></div>
   <section id="res">
     <img id="th" alt="">
@@ -100,7 +107,32 @@ async function startDownload(href) {
 $('qc').onclick = () => { if (ticket) fetch('/api/queue/' + ticket, {method:'DELETE'}); stopQ(); showQ(''); };
 addEventListener('pagehide', () => { if (ticket) navigator.sendBeacon && fetch('/api/queue/' + ticket, {method:'DELETE', keepalive:true}); });
 
-{ const e = new URLSearchParams(location.search).get('error'); if (e) { $('err').textContent = e; history.replaceState(null, '', '/'); } }
+{
+  const p = new URLSearchParams(location.search), e = p.get('error'), u = p.get('u');
+  if (u) $('u').value = u;
+  if (e) { $('err').textContent = e; }
+  if (e || u) history.replaceState(null, '', '/');
+}
+// ---- browser extension bridge ----
+const extVersion = () => document.documentElement.dataset.avdlExt || null;
+function syncExt() {
+  const has = !!extVersion(), bad = !!$('err').textContent;
+  $('xbox').hidden = !(has && ($('u').value.trim() || bad));
+  $('xget').hidden = has || !bad;
+}
+new MutationObserver(syncExt).observe($('err'), { childList: true, characterData: true, subtree: true });
+$('u').addEventListener('input', syncExt);
+document.addEventListener('avdl-ready', syncExt);
+$('xbtn').onclick = () => {
+  const url = $('u').value.trim(); if (!url) return;
+  $('xmsg').textContent = 'Opening…';
+  window.postMessage({ avdl: 'req', type: 'grab', url }, '*');
+};
+window.addEventListener('message', e => {
+  if (e.source !== window || !e.data || e.data.avdl !== 'res' || e.data.type !== 'grab') return;
+  $('xmsg').textContent = e.data.ok ? 'Opened in a new tab — the download starts when the video loads (press play if needed).' : (e.data.error || 'The extension could not open the link.');
+});
+syncExt();
 const fmtDur = s => s ? [Math.floor(s/3600), Math.floor(s%3600/60), Math.floor(s%60)].map((n,i)=>i&&n<10?'0'+n:n).filter((n,i)=>i||n).join(':') : '';
 $('f').addEventListener('submit', async e => {
   e.preventDefault();

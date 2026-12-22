@@ -278,7 +278,7 @@ app.get('/api/download', async (req, res) => {
         const msg = friendlyError(err, `Download failed (${code})`);
         console.error(`[download] failed code=${code} url=${url} :: ${String(err).trim().split('\n').slice(-3).join(' | ')}`);
         // NB: not 502/504 - Cloudflare replaces those with its own "Bad gateway" page and hides the message.
-        if (req.accepts(['json', 'html']) === 'html') res.redirect(303, '/?error=' + encodeURIComponent(msg));
+        if (req.accepts(['json', 'html']) === 'html') res.redirect(303, '/?error=' + encodeURIComponent(msg) + '&u=' + encodeURIComponent(ref || url));
         else res.status(422).json({ error: msg });
       } else if (!res.writableEnded) res.end();
     });

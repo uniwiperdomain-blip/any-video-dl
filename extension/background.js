@@ -35,6 +35,7 @@ chrome.webRequest.onHeadersReceived.addListener(d => {
     const item = { url: d.url, kind, size: size || (i >= 0 ? list[i].size : 0), ct, t: Date.now() };
     if (i >= 0) list[i] = item; else list.push(item);
     await setList(d.tabId, list.slice(-30));
+    await maybeStart(d.tabId, item);
   });
 }, { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other', 'object'] }, ['responseHeaders']);
 
@@ -56,11 +57,71 @@ async function allowReferer(hosts, ref) {
   await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: rules.map(r => r.id), addRules: rules });
 }
 
+// ---- "grab" requests from the website: open the page, wait for the video, download it automatically ----
+const gkey = id => `g${id}`;
+const ALLOWED_EXT = new Set(['mp4', 'webm', 'm4v', 'mov', 'mkv', 'flv', 'mp3', 'm4a', 'ogg', 'opus']);
+async function maybeStart(tabId, item) {
+  if (item.kind === 'dash') return;
+  const k = gkey(tabId);
+  const g = (await chrome.storage.session.get(k))[k];
+  if (!g) return;
+  await chrome.storage.session.remove(k);
+  if (Date.now() - g.t > 180000) return;
+  const tab = await chrome.tabs.get(tabId);
+  const title = (tab.title || 'video').replace(/\s*[-|–].*$/, '').trim() || 'video';
+  if (item.kind === 'hls') {
+    await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams({ src: item.url, ref: tab.url, title }) });
+  } else {
+    await allowReferer([new URL(item.url).hostname], tab.url);
+    const e = (new URL(item.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
+    await chrome.downloads.download({ url: item.url, filename: `${safeName(title)}.${ALLOWED_EXT.has((e || '').toLowerCase()) ? e.toLowerCase() : 'mp4'}` });
+  }
+  chrome.scripting.executeScript({ target: { tabId }, func: () => { const b = document.getElementById('avdl-banner'); if (b) b.remove(); } }).catch(() => {});
+}
+async function grab(url) {
+  let u; try { u = new URL(url); } catch { return { ok: false, error: 'Invalid link' }; }
+  if (!/^https?:$/.test(u.protocol)) return { ok: false, error: 'Invalid link' };
+  const tab = await chrome.tabs.create({ url: u.toString(), active: true });
+  await chrome.storage.session.set({ [gkey(tab.id)]: { t: Date.now() } });
+  return { ok: true };
+}
+function pageAssist() { // runs inside the grabbed page: banner + try to start the player
+  if (window === top && !document.getElementById('avdl-banner')) {
+    const d = document.createElement('div'); d.id = 'avdl-banner';
+    d.textContent = 'Any Video Downloader is waiting for the video… press play if it does not start by itself.';
+    d.style.cssText = 'position:fixed;z-index:2147483647;left:50%;top:8px;transform:translateX(-50%);background:#4f8cff;color:#fff;font:600 13px system-ui;padding:8px 14px;border-radius:8px;box-shadow:0 2px 10px #0006';
+    document.documentElement.appendChild(d);
+  }
+  document.querySelectorAll('video').forEach(v => { v.muted = true; v.play().catch(() => {}); });
+  for (const s of ['.vjs-big-play-button', '.jw-icon-display', '.plyr__control--overlaid', 'button[aria-label*="play" i]', '[class*="play-button" i]']) {
+    const el = document.querySelector(s); if (el) { el.click(); break; }
+  }
+}
+chrome.tabs.onUpdated.addListener((id, info) => {
+  if (info.status !== 'complete') return;
+  chrome.storage.session.get(gkey(id)).then(o => {
+    if (!o[gkey(id)]) return;
+    const go = () => chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, func: pageAssist }).catch(() => {});
+    go(); setTimeout(go, 3000);
+  });
+});
+chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(gkey(id)));
+
+async function registerSite() {
+  try {
+    const cfg = await (await fetch(chrome.runtime.getURL('config.json'))).json();
+    if (!cfg.server) return;
+    await chrome.scripting.unregisterContentScripts({ ids: ['site'] }).catch(() => {});
+    await chrome.scripting.registerContentScripts([{ id: 'site', matches: [new URL(cfg.server).origin + '/*'], js: ['content-site.js'], runAt: 'document_start', persistAcrossSessions: true }]);
+  } catch { /* no server configured */ }
+}
+
 const safeName = s => (String(s || 'video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100)) || 'video';
 
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   (async () => {
     if (msg.type === 'referer') { await allowReferer(msg.hosts || [], msg.ref); return send({ ok: true }); }
+    if (msg.type === 'grab') return send(await grab(msg.url));
     if (msg.type === 'download') {
       await allowReferer([new URL(msg.url).hostname], msg.ref);
       const ext = (new URL(msg.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'mp4';
@@ -84,6 +145,6 @@ async function checkUpdate() {
     chrome.action.setBadgeText({ text: newer ? '↑' : '' }).catch(() => {});
   } catch { /* offline or no config */ }
 }
-chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('upd', { periodInMinutes: 360 }); checkUpdate(); });
-chrome.runtime.onStartup.addListener(checkUpdate);
+chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('upd', { periodInMinutes: 360 }); checkUpdate(); registerSite(); });
+chrome.runtime.onStartup.addListener(() => { checkUpdate(); registerSite(); });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'upd') checkUpdate(); });

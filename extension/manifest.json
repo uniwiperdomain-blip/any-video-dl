@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Any Video Downloader Helper",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Detects videos and streams on the page you are viewing and downloads them using your own browser. Nothing is uploaded anywhere.",
   "permissions": ["webRequest", "webNavigation", "downloads", "storage", "tabs", "scripting", "declarativeNetRequest", "alarms"],
   "host_permissions": ["<all_urls>"],
