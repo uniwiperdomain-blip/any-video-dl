@@ -46,6 +46,14 @@ async function validateUrl(raw) {
 const baseArgs = ['--no-playlist', '--no-cache-dir', '--no-warnings', '--no-mtime', '--ignore-config'];
 const procEnv = { ...process.env, HOME: '/tmp', XDG_CACHE_HOME: '/tmp' };
 
+// Turn raw yt-dlp errors into something readable.
+function friendlyError(raw, fallback) {
+  const line = (String(raw).split('\n').filter(Boolean).pop() || fallback).replace(/^ERROR:\s*/, '');
+  if (/anti-bot|cloudflare|HTTP Error 403/i.test(line)) return 'This site blocks automated downloads (bot protection), so it can\'t be fetched from the server.';
+  if (/Unsupported URL|no video formats|Unable to extract/i.test(line)) return 'No downloadable video was found on that page.';
+  return line;
+}
+
 const safeName = s => (String(s || 'video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120)) || 'video';
 
 // ---------- queue ----------
@@ -90,7 +98,7 @@ app.post('/api/info', async (req, res) => {
   p.on('close', code => {
     clearTimeout(timer);
     if (res.headersSent) return;
-    if (code !== 0) return res.status(422).json({ error: (err.split('\n').filter(Boolean).pop() || 'Could not read this URL').replace(/^ERROR:\s*/, '') });
+    if (code !== 0) return res.status(422).json({ error: friendlyError(err, 'Could not read this URL') });
     let j;
     try { j = JSON.parse(out); } catch { return res.status(500).json({ error: 'Unexpected response from extractor' }); }
     const fmts = j.formats || (j.url ? [{ ...j }] : []);
@@ -170,7 +178,7 @@ app.get('/api/download', async (req, res) => {
   p.on('error', () => { done(); if (!res.headersSent) res.status(500).json({ error: 'yt-dlp is not available on the server' }); });
   p.on('close', code => {
     done();
-    if (!started && !res.headersSent) res.status(502).json({ error: (err.split('\n').filter(Boolean).pop() || `Download failed (${code})`).replace(/^ERROR:\s*/, '') });
+    if (!started && !res.headersSent) res.status(502).json({ error: friendlyError(err, `Download failed (${code})`) });
     else if (!res.writableEnded) res.end();
   });
   // Stop work as soon as the browser goes away (cancelled download).
