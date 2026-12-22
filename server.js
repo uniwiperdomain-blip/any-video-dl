@@ -176,7 +176,7 @@ app.post('/api/info', async (req, res) => {
     if (r.missing) return reply(500, { error: r.err });
     let data = r.code === 0 ? parseInfo(r) : null;
     if (data) { infoCache.set(url, { at: Date.now(), data }); return reply(200, data); }
-    if (r.timedOut) return reply(504, { error: 'The site took too long to respond. Try again.' });
+    if (r.timedOut) return reply(408, { error: 'The site took too long to respond. Try again.' });
 
     // 2) headless browser: let the real player reveal its media URL, then hand that to yt-dlp
     if (resolver.ENABLED) {
@@ -255,7 +255,13 @@ app.get('/api/download', async (req, res) => {
   p.on('error', () => { done(); if (!res.headersSent) res.status(500).json({ error: 'yt-dlp is not available on the server' }); });
   p.on('close', code => {
     done();
-    if (!started && !res.headersSent) res.status(502).json({ error: friendlyError(err, `Download failed (${code})`) });
+    if (!started && !res.headersSent) {
+      const msg = friendlyError(err, `Download failed (${code})`);
+      console.error(`[download] failed code=${code} url=${url} :: ${String(err).trim().split('\n').slice(-3).join(' | ')}`);
+      // NB: not 502/504 - Cloudflare replaces those with its own "Bad gateway" page and hides the message.
+      if (req.accepts(['json', 'html']) === 'html') res.redirect(303, '/?error=' + encodeURIComponent(msg));
+      else res.status(422).json({ error: msg });
+    }
     else if (!res.writableEnded) res.end();
   });
   // Stop work as soon as the browser goes away (cancelled download).

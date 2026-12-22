@@ -100,6 +100,7 @@ async function startDownload(href) {
 $('qc').onclick = () => { if (ticket) fetch('/api/queue/' + ticket, {method:'DELETE'}); stopQ(); showQ(''); };
 addEventListener('pagehide', () => { if (ticket) navigator.sendBeacon && fetch('/api/queue/' + ticket, {method:'DELETE', keepalive:true}); });
 
+{ const e = new URLSearchParams(location.search).get('error'); if (e) { $('err').textContent = e; history.replaceState(null, '', '/'); } }
 const fmtDur = s => s ? [Math.floor(s/3600), Math.floor(s%3600/60), Math.floor(s%60)].map((n,i)=>i&&n<10?'0'+n:n).filter((n,i)=>i||n).join(':') : '';
 $('f').addEventListener('submit', async e => {
   e.preventDefault();
