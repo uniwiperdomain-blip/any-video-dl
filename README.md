@@ -22,6 +22,9 @@ docker build -t any-video-dl . && docker run --rm -p 3000:3000 any-video-dl
 ## Browser extension
 Chromium extension in `extension/`, served as a zip at `/extension.zip` with install instructions at `/extension`. Bump `extension/manifest.json` version when you change it: installed copies show a ↑ badge and can click-to-update from the site.
 
+## SEO
+Canonical/OG URLs use the request host automatically; set `SITE_URL` (e.g. `https://download-any-video.aussiemarketers.com.au`) to force one. `/robots.txt` and `/sitemap.xml` are generated.
+
 ## Notes
 - If yt-dlp can't read a page, a headless Chromium (Playwright) opens it, waits for the player to request its video/stream, and hands that URL to yt-dlp. Disable with `BROWSER_FALLBACK=0`; `MAX_BROWSER` (default 1) caps parallel browser pages. Needs ~1 GB RAM headroom.
 - The footer shows version, content-hash build id (changes on every code change) and start time, also at `/api/version`.

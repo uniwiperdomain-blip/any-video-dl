@@ -3,7 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Any Video Downloader</title>
+<title>Free Online Video Downloader – Save Videos from Any Website | Any Video Downloader</title>
+<meta name="description" content="Free online video downloader. Paste a link from YouTube, Vimeo, X, Facebook, TikTok and 1000+ other sites, pick a quality (up to 4K) or audio-only, and save the file. No sign-up, nothing stored on our servers.">
+<link rel="canonical" href="{{ORIGIN}}/">
+<meta name="theme-color" content="#4f8cff">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Any Video Downloader">
+<meta property="og:title" content="Free Online Video Downloader – Save Videos from Any Website">
+<meta property="og:description" content="Paste a link, pick a quality, download. Works with 1000+ sites. No sign-up, nothing stored on the server.">
+<meta property="og:url" content="{{ORIGIN}}/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Free Online Video Downloader – Save Videos from Any Website">
+<meta name="twitter:description" content="Paste a link, pick a quality, download. Works with 1000+ sites. No sign-up.">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"WebApplication","name":"Any Video Downloader","url":"{{ORIGIN}}/","applicationCategory":"MultimediaApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Free online tool to download videos and audio from over 1000 websites."},
+{"@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"How do I download a video from a website?","acceptedAnswer":{"@type":"Answer","text":"Copy the video page link, paste it into the box, press Fetch, choose a quality or audio-only, and the download starts in your browser."}},
+{"@type":"Question","name":"Which websites are supported?","acceptedAnswer":{"@type":"Answer","text":"Over 1000 sites including YouTube, Vimeo, X (Twitter), Facebook, Instagram, TikTok, Reddit, Twitch clips, Dailymotion and many more. For sites that block servers, the free browser extension downloads using your own connection."}},
+{"@type":"Question","name":"Is it free and do you store my videos?","acceptedAnswer":{"@type":"Answer","text":"It is free with no sign-up. Videos are streamed straight to your device and are never saved on the server."}},
+{"@type":"Question","name":"Can I download only the audio?","acceptedAnswer":{"@type":"Answer","text":"Yes. When an audio track is available you will see an Audio option next to the video qualities."}},
+{"@type":"Question","name":"Does it work on phones?","acceptedAnswer":{"@type":"Answer","text":"Yes, the website works in any modern mobile browser. The browser extension is for desktop Chrome, Edge and Brave."}}
+]}]}
+</script>
 <style>
   :root,:root[data-theme=dark]{--bg:#0f1115;--card:#181b22;--fg:#e8eaf0;--mute:#8b92a5;--acc:#4f8cff;--err:#ff6b6b;--bd:#272b36;color-scheme:dark}
   :root[data-theme=light]{--bg:#f4f6fa;--card:#fff;--fg:#16181d;--mute:#667085;--bd:#e3e6ee;--err:#d92d20;color-scheme:light}
@@ -29,6 +52,7 @@
   #opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;padding:12px 16px 16px}
   #opts a.btn{background:transparent;color:var(--fg);border:1px solid var(--bd);padding:10px}
   #opts a.btn:hover{border-color:var(--acc);color:var(--acc)}
+  .seo{margin-top:40px;color:var(--fg)} .seo h2{font-size:1.1rem;margin:26px 0 6px} .seo p,.seo li{color:var(--mute);font-size:.95rem} .seo ol,.seo ul{padding-left:20px} .seo details{border-top:1px solid var(--bd);padding:10px 0} .seo summary{cursor:pointer;font-weight:600}
   footer{margin-top:28px;color:var(--mute);font-size:.8rem}
 </style>
 </head>
@@ -61,6 +85,24 @@
     <div class="meta"><b id="ti"></b><span id="su"></span></div>
     <label id="extrow" hidden style="display:none;padding:0 16px 14px;color:var(--mute);font-size:.9rem"><input type="checkbox" id="useExt"> Download with my browser extension (sends the server’s resolved link, headers &amp; cookies to your browser — use this when a site blocks the server)</label>
     <div id="opts"></div>
+  </section>
+  <section class="seo">
+    <h2>How to download a video online</h2>
+    <ol>
+      <li>Copy the link of the page that contains the video.</li>
+      <li>Paste it above and press <b>Fetch</b>.</li>
+      <li>Choose a quality (or audio only) and your download starts.</li>
+    </ol>
+    <h2>Free video downloader for 1000+ websites</h2>
+    <p>Any Video Downloader saves videos and audio from YouTube, Vimeo, X (Twitter), Facebook, Instagram, TikTok, Reddit, Dailymotion and over a thousand other sites, in the highest quality they offer. There is nothing to install, no account and no limits on how many videos you save. Files are streamed directly to your device and never stored on our server.</p>
+    <p>Some websites block downloads from servers. For those, install the free <a href="/extension" style="color:var(--acc)">browser extension</a>: it downloads using your own connection and logins.</p>
+    <h2>Frequently asked questions</h2>
+    <details><summary>Is it free?</summary><p>Yes — no sign-up, no watermark.</p></details>
+    <details><summary>Are my videos stored?</summary><p>No. The video is passed straight through to your browser while it downloads. Nothing is kept on the server.</p></details>
+    <details><summary>Can I download only the audio?</summary><p>Yes. If the site provides an audio track, an Audio button appears with the video qualities.</p></details>
+    <details><summary>Why does a link fail?</summary><p>Private, age-restricted, DRM-protected or login-only videos can’t be downloaded by a server. Try the browser extension, which uses your own session.</p></details>
+    <details><summary>Does it work on mobile?</summary><p>The website works in mobile browsers. The extension is for desktop Chrome, Edge and Brave.</p></details>
+    <details><summary>Is it legal?</summary><p>Only download content you own, that is in the public domain, or that you have permission to save. You are responsible for how you use the files.</p></details>
   </section>
   <footer id="ver" style="margin-top:6px"></footer>
   <footer>Site won’t work for a video? <a href="/extension" style="color:var(--acc)">Get the browser extension</a> — it downloads using your own browser.</footer>

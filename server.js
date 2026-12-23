@@ -20,7 +20,25 @@ const app = express();
 app.set('trust proxy', true); // behind Dokploy/Traefik
 app.disable('x-powered-by');
 app.use(express.json({ limit: '4kb' }));
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+// Pages are templated so canonical/OG URLs use whatever domain the site is served from.
+const siteOrigin = req => (process.env.SITE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+const pageCache = {};
+const sendPage = file => (req, res) => {
+  const f = path.join(__dirname, 'public', file);
+  const html = (pageCache[file] = pageCache[file] || fs.readFileSync(f, 'utf8')).replace(/\{\{ORIGIN\}\}/g, siteOrigin(req));
+  res.set('Cache-Control', 'public, max-age=300').type('html').send(html);
+};
+app.get(['/', '/index.html'], sendPage('index.html'));
+app.get(['/extension', '/extension.html'], sendPage('extension.html'));
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /extension.zip\n\nSitemap: ${siteOrigin(req)}/sitemap.xml\n`));
+const BUILT = new Date().toISOString().slice(0, 10);
+app.get('/sitemap.xml', (req, res) => {
+  const o = siteOrigin(req);
+  res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    [['/', '1.0'], ['/extension', '0.7']].map(([p, pr]) => `  <url><loc>${o}${p}</loc><lastmod>${BUILT}</lastmod><priority>${pr}</priority></url>`).join('\n') + `\n</urlset>\n`);
+});
+app.use('/api', (_req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next(); });
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '1h' }));
 
 // ---------- helpers ----------
 function isPrivateIp(ip) {
