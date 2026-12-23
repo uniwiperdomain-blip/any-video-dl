@@ -230,6 +230,42 @@ app.delete('/api/queue/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+function formatFor(type, height, merge) {
+  if (type === 'audio') return 'ba/b';
+  if (!height) return 'b/bv*+ba';
+  return merge ? `bv*[height<=${height}]+ba/b[height<=${height}]` : `b[height<=${height}]/bv*[height<=${height}]+ba/b`;
+}
+
+// The exact media link + headers/cookies yt-dlp would use for the chosen quality, so the user's browser
+// (via the extension) can fetch it. Many sites bind these links to the requester's IP; the extension
+// falls back to opening the page in the user's browser when that happens.
+app.post('/api/direct', async (req, res) => {
+  const b = req.body || {};
+  let url, ref = null;
+  try { url = await validateUrl(b.url); if (b.ref) ref = await validateUrl(b.ref); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const type = b.type === 'audio' ? 'audio' : 'video';
+  const height = Math.min(Math.max(parseInt(b.height, 10) || 0, 0), 8640);
+  const job = { p: null, aborted: false };
+  res.on('close', () => { if (!res.writableEnded) { job.aborted = true; if (job.p) job.p.kill('SIGKILL'); } });
+  await infoAcquire();
+  try {
+    if (job.aborted) return;
+    const r = await runInfo(url, job, ['-f', formatFor(type, height, b.merge === true || b.merge === '1'), ...(ref ? ['--referer', ref] : [])]);
+    if (r.code !== 0) return res.json({ fallback: true, reason: friendlyError(r.err, 'Could not resolve the link') });
+    let j; try { j = JSON.parse(r.out); } catch { return res.json({ fallback: true }); }
+    if (j._type === 'playlist' && j.entries && j.entries[0]) j = j.entries[0];
+    const fmts = j.requested_formats || [j];
+    const f = fmts[0];
+    const proto = String(f.protocol || '');
+    if (fmts.length !== 1 || !f.url || !/^(https?|m3u8|m3u8_native)$/.test(proto)) return res.json({ fallback: true, reason: 'separate video/audio streams' });
+    try { await validateUrl(f.url); } catch { return res.json({ fallback: true }); }
+    const headers = {};
+    for (const [k, v] of Object.entries(f.http_headers || {})) if (typeof v === 'string') headers[k.toLowerCase()] = v;
+    if (f.cookies && typeof f.cookies === 'string') headers.cookie = f.cookies;
+    res.json({ url: f.url, protocol: /m3u8/.test(proto) ? 'hls' : 'http', ext: EXT_OK.has(f.ext) ? f.ext : 'mp4', headers, pageUrl: ref || url });
+  } finally { infoRelease(); }
+});
+
 app.get('/api/download', async (req, res) => {
   const { type, title } = req.query;
   const ext = EXT_OK.has(req.query.ext) ? req.query.ext : 'mp4';
@@ -243,10 +279,7 @@ app.get('/api/download', async (req, res) => {
   if (!ticket || ticket.state !== 'ready') return res.status(410).json({ error: 'Your download slot expired, please try again' });
   ticket.state = 'active';
 
-  let format;
-  if (type === 'audio') format = 'ba/b';
-  else if (!height) format = 'b/bv*+ba';
-  else format = merge ? `bv*[height<=${height}]+ba/b[height<=${height}]` : `b[height<=${height}]/bv*[height<=${height}]+ba/b`;
+  const format = formatFor(type, height, merge);
 
   // Attempts, tried in order until one produces bytes: plain -> browser-like TLS fingerprint -> HLS-only formats.
   const hlsFormat = height

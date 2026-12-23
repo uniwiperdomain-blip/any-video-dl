@@ -2,6 +2,7 @@
 // Downloads an HLS stream segment by segment in the user's own browser and writes it straight to disk.
 const q = new URLSearchParams(location.search);
 const SRC = q.get('src'), REF = q.get('ref') || '', TITLE = (q.get('title') || 'video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim().slice(0, 100) || 'video';
+const HD = (() => { try { return JSON.parse(q.get('hd') || '{}'); } catch { return {}; } })();
 const $ = id => document.getElementById(id);
 const abs = (u, base) => new URL(u, base).toString();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -10,9 +11,9 @@ $('t').textContent = TITLE;
 $('src').textContent = SRC;
 
 async function allowReferer(urls) {
-  if (!REF) return;
+  if (!REF && !Object.keys(HD).length) return;
   const hosts = [...new Set(urls.map(u => new URL(u).hostname))];
-  await chrome.runtime.sendMessage({ type: 'referer', hosts, ref: REF });
+  await chrome.runtime.sendMessage({ type: 'referer', hosts, ref: REF, headers: HD });
 }
 async function getText(u) {
   await allowReferer([u]);
@@ -154,9 +155,56 @@ async function downloadPlaylist(playlistUrl, sink, { raw, label }) {
   return { fmp4, convert };
 }
 
+// ---- single-file mode (mp4/webm...): fetch with the right headers, stream to disk ----
+const FILE_MODE = q.get('mode') === 'file';
+const FILE_EXT = (q.get('ext') || 'mp4').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'mp4';
+async function openPageInstead(why) {
+  // The site refused the link: open the page in this browser so the extension can sniff the video itself.
+  const pageUrl = REF || '';
+  if (!pageUrl) return fail(why);
+  $('setup').hidden = true; $('prog').hidden = true;
+  $('err').textContent = why + ' Opening the video page instead…';
+  await chrome.runtime.sendMessage({ type: 'grab', url: pageUrl, title: TITLE, height: parseInt(q.get('h'), 10) || 0 });
+}
+async function fileMain() {
+  $('q').closest('label').hidden = true; $('rawRow').hidden = true; $('audioRow').hidden = true;
+  $('go').textContent = 'Choose where to save & start';
+  await allowReferer([SRC]);
+  try {
+    const r = await fetch(SRC, { credentials: 'include' });
+    const bad = !r.ok || r.headers.get('content-length') === '0';
+    if (r.body) r.body.cancel().catch(() => {});
+    if (bad) return openPageInstead(r.ok ? 'The site returned an empty file.' : `The site rejected the link (HTTP ${r.status}).`);
+    const len = +r.headers.get('content-length') || 0;
+    $('info').textContent = (len ? `${(len / 1e6).toFixed(1)} MB. ` : '') + 'The file is saved directly to the location you choose. Keep this tab open until it finishes.';
+    $('setup').hidden = false;
+  } catch (e) { return openPageInstead('Could not reach the file (' + e.message + ').'); }
+  $('go').onclick = async () => {
+    const name = `${TITLE}.${FILE_EXT}`;
+    let sink;
+    try { sink = await fileSink(name, 'application/octet-stream'); } catch (e) { return fail(e.name === 'AbortError' ? 'Save cancelled.' : e.message); }
+    ctl = new AbortController(); $('setup').hidden = true; $('prog').hidden = false; $('err').textContent = '';
+    try {
+      const r = await fetch(SRC, { credentials: 'include', signal: ctl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const total = +r.headers.get('content-length') || 0, rd = r.body.getReader(), t0 = Date.now(); let got = 0;
+      for (;;) {
+        const { done, value } = await rd.read(); if (done) break;
+        await sink.write(value); got += value.byteLength;
+        if (total) $('pb').style.width = (got / total * 100).toFixed(1) + '%';
+        $('pt').textContent = total ? `${(got / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB` : `${(got / 1e6).toFixed(1)} MB`;
+        $('ps').textContent = `${(got / 1e6 / ((Date.now() - t0) / 1000 || 1)).toFixed(1)} MB/s`;
+      }
+      if (!got) { await sink.abort(); return openPageInstead('The site returned an empty file.'); }
+      await sink.close(); $('pt').textContent = 'Done ✔ saved as ' + name; $('pb').style.width = '100%'; $('cancel').hidden = true;
+    } catch (e) { await sink.abort(); $('cancel').hidden = true; fail(ctl.signal.aborted ? 'Cancelled.' : 'Download failed: ' + e.message); }
+  };
+}
+
 // ---- UI flow ----
 let master = null;
 (async () => {
+  if (FILE_MODE) return fileMain();
   try {
     const txt = await getText(SRC);
     if (txt.includes('#EXT-X-STREAM-INF')) {

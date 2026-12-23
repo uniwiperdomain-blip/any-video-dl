@@ -59,7 +59,7 @@
   <section id="res">
     <img id="th" alt="">
     <div class="meta"><b id="ti"></b><span id="su"></span></div>
-    <label id="extrow" hidden style="display:none;padding:0 16px 14px;color:var(--mute);font-size:.9rem"><input type="checkbox" id="useExt"> Download with my browser extension (uses your own connection &amp; logins — use this when a site blocks the server)</label>
+    <label id="extrow" hidden style="display:none;padding:0 16px 14px;color:var(--mute);font-size:.9rem"><input type="checkbox" id="useExt"> Download with my browser extension (sends the server’s resolved link, headers &amp; cookies to your browser — use this when a site blocks the server)</label>
     <div id="opts"></div>
   </section>
   <footer id="ver" style="margin-top:6px"></footer>
@@ -122,6 +122,18 @@ const sel = { title: '', height: 0 }; // the video/quality the user last picked 
   if (e || u) history.replaceState(null, '', '/');
 }
 // ---- browser extension bridge ----
+// Ask the server for the exact media link + headers/cookies it resolved for this quality and hand them to the
+// extension. If the server can't give a single direct link (or the site rejects it), the extension opens the page itself.
+async function sendToExtension(d, o, pageUrl) {
+  const src = d.src || pageUrl;
+  try {
+    const r = await fetch('/api/direct', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: src, ref: d.ref || undefined, type: o.type, height: o.height || 0, merge: !!o.merge }) });
+    const j = await r.json();
+    if (j.url) return window.postMessage({ avdl: 'req', type: 'direct', url: j.url, protocol: j.protocol, ext: j.ext, headers: j.headers, pageUrl: j.pageUrl || pageUrl, title: d.title, height: o.height || 0 }, '*');
+  } catch {}
+  window.postMessage({ avdl: 'req', type: 'grab', url: d.ref || pageUrl, title: d.title, height: o.height || 0 }, '*');
+}
 const extVersion = () => document.documentElement.dataset.avdlExt || null;
 function syncExt() {
   const hasE = !!extVersion();
@@ -140,8 +152,8 @@ $('xbtn').onclick = () => {
   window.postMessage({ avdl: 'req', type: 'grab', url, title: sel.title, height: sel.height }, '*');
 };
 window.addEventListener('message', e => {
-  if (e.source !== window || !e.data || e.data.avdl !== 'res' || e.data.type !== 'grab') return;
-  $('xmsg').textContent = e.data.ok ? 'Opened in a new tab — the download starts when the video loads (press play if needed).' : (e.data.error || 'The extension could not open the link.');
+  if (e.source !== window || !e.data || e.data.avdl !== 'res' || (e.data.type !== 'grab' && e.data.type !== 'direct')) return;
+  $('xmsg').textContent = e.data.ok ? (e.data.type === 'direct' ? 'Downloading in your browser… if the site rejects the link, the video page opens automatically.' : 'Opened in a new tab — the download starts when the video loads (press play if needed).') : (e.data.error || 'The extension could not open the link.');
 });
 syncExt();
 {
@@ -182,8 +194,8 @@ $('f').addEventListener('submit', async e => {
         e.preventDefault();
         sel.title = d.title; sel.height = o.type === 'video' ? (o.height || 0) : 0;
         if (extVersion() && $('useExt').checked && o.type === 'video') {
-          $('xmsg').textContent = 'Opening…'; $('xbox').hidden = false;
-          window.postMessage({ avdl: 'req', type: 'grab', url, title: d.title, height: sel.height }, '*');
+          $('xmsg').textContent = 'Preparing…'; $('xbox').hidden = false;
+          sendToExtension(d, o, url);
         } else startDownload(a.getAttribute('href'));
       };
       a.textContent = o.type === 'audio' ? `Audio (${o.ext})` : `${o.height ? o.height + 'p' : 'Video'} · ${o.ext}`;

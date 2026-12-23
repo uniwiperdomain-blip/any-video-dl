@@ -44,14 +44,23 @@ chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(key(id)));
 
 // ---- Referer/Origin rewriting so protected media hosts accept our requests ----
 const hashId = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 900000) + 100; };
-async function allowReferer(hosts, ref) {
-  if (!ref) return;
-  let origin; try { origin = new URL(ref).origin; } catch { return; }
+const HDR_OK = new Set(['referer', 'origin', 'user-agent', 'cookie', 'accept', 'accept-language']);
+async function allowReferer(hosts, ref, headers) {
+  const set = [];
+  for (const [k, v] of Object.entries(headers || {})) {
+    const n = k.toLowerCase();
+    if (HDR_OK.has(n) && typeof v === 'string' && v.length < 4000 && /^[\x20-\x7e]*$/.test(v)) set.push({ header: n, operation: 'set', value: v });
+  }
+  if (ref) {
+    let origin = null; try { origin = new URL(ref).origin; } catch {}
+    if (origin && !set.some(h => h.header === 'referer')) set.push({ header: 'referer', operation: 'set', value: ref });
+    if (origin && !set.some(h => h.header === 'origin')) set.push({ header: 'origin', operation: 'set', value: origin });
+  }
+  if (!set.length) return;
+  const tag = JSON.stringify(set);
   const rules = hosts.map(host => ({
-    id: hashId(host + '|' + ref), priority: 1,
-    action: { type: 'modifyHeaders', requestHeaders: [
-      { header: 'referer', operation: 'set', value: ref },
-      { header: 'origin', operation: 'set', value: origin } ] },
+    id: hashId(host + '|' + tag), priority: 1,
+    action: { type: 'modifyHeaders', requestHeaders: set },
     condition: { requestDomains: [host], resourceTypes: ['xmlhttprequest', 'media', 'other'] }
   }));
   await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: rules.map(r => r.id), addRules: rules });
@@ -75,9 +84,8 @@ async function maybeStart(tabId, item) {
     if (g.height) params.h = String(g.height);
     await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams(params) });
   } else {
-    await allowReferer([new URL(item.url).hostname], tab.url);
-    const e = (new URL(item.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1];
-    await chrome.downloads.download({ url: item.url, filename: `${safeName(title)}.${ALLOWED_EXT.has((e || '').toLowerCase()) ? e.toLowerCase() : 'mp4'}` });
+    const e = ((new URL(item.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || '').toLowerCase();
+    await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams({ src: item.url, ref: tab.url, title, mode: 'file', ext: ALLOWED_EXT.has(e) ? e : 'mp4' }) });
   }
   chrome.scripting.executeScript({ target: { tabId }, func: () => { const b = document.getElementById('avdl-banner'); if (b) b.remove(); } }).catch(() => {});
 }
@@ -119,18 +127,31 @@ async function registerSite() {
   } catch { /* no server configured */ }
 }
 
+// ---- "direct": the website already resolved the media link + headers on its server ----
+// Files are fetched from an extension page (declarativeNetRequest header rewriting applies to fetch(),
+// but NOT to chrome.downloads, which ignores it). If the site rejects the link, the page falls back to grab.
+async function direct(m) {
+  let u; try { u = new URL(m.url); } catch { return { ok: false, error: 'Invalid link' }; }
+  if (!/^https?:$/.test(u.protocol)) return { ok: false, error: 'Invalid link' };
+  const params = { src: m.url, ref: m.pageUrl || '', title: String(m.title || 'video').slice(0, 200), hd: JSON.stringify(m.headers || {}) };
+  if (m.protocol !== 'hls') { params.mode = 'file'; params.ext = ALLOWED_EXT.has(String(m.ext)) ? m.ext : 'mp4'; }
+  if (m.height) params.h = String(m.height);
+  await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams(params) });
+  return { ok: true };
+}
+
 const safeName = s => (String(s || 'video').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100)) || 'video';
 
 chrome.runtime.onMessage.addListener((msg, _s, send) => {
   (async () => {
-    if (msg.type === 'referer') { await allowReferer(msg.hosts || [], msg.ref); return send({ ok: true }); }
+    if (msg.type === 'referer') { await allowReferer(msg.hosts || [], msg.ref, msg.headers); return send({ ok: true }); }
     if (msg.type === 'openUpdate') { await chrome.tabs.create({ url: chrome.runtime.getURL('update.html') }); return send({ ok: true }); }
     if (msg.type === 'grab') return send(await grab(msg.url, msg.title, msg.height));
+    if (msg.type === 'direct') return send(await direct(msg));
     if (msg.type === 'download') {
-      await allowReferer([new URL(msg.url).hostname], msg.ref);
-      const ext = (new URL(msg.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || 'mp4';
-      const id = await chrome.downloads.download({ url: msg.url, filename: `${safeName(msg.title)}.${ext}` });
-      return send({ ok: true, id });
+      const e = ((new URL(msg.url).pathname.match(/\.([a-z0-9]{2,4})$/i) || [])[1] || '').toLowerCase();
+      await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + new URLSearchParams({ src: msg.url, ref: msg.ref || '', title: msg.title || 'video', mode: 'file', ext: ALLOWED_EXT.has(e) ? e : 'mp4' }) });
+      return send({ ok: true });
     }
     send({ ok: false });
   })().catch(e => send({ ok: false, error: String(e.message || e) }));
